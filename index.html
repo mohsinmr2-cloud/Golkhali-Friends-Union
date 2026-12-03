@@ -1,10 +1,144 @@
-<!doctype html><html lang="bn"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>আমাদের সমিতি</title><link rel="stylesheet" href="style.css"></head><body>
-<header><b>আমাদের সমিতি</b><nav id="nav"></nav></header>
-<main><p id="msg" class="msg" hidden></p><div id="app">লোড হচ্ছে…</div></main>
-<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
-<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
-<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore-compat.js"></script>
-<script src="firebase-config.js"></script>
-<script src="app.js"></script>
-</body></html>
+<!doctype html>
+<html lang="bn">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="theme-color" content="#123b35">
+  <title>গোলখালি ফ্রেন্ডস ইউনিয়ন | হিসাব ব্যবস্থাপনা</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link href="https://fonts.googleapis.com/css2?family=Hind+Siliguri:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <div id="loginScreen" class="login-wrap">
+    <div class="login-card">
+      <div class="brand-mark">গফ</div>
+      <p class="eyebrow">সদস্য ও আর্থিক ব্যবস্থাপনা</p>
+      <h1>গোলখালি ফ্রেন্ডস ইউনিয়ন</h1>
+      <p class="muted">আপনার অ্যাকাউন্টে প্রবেশ করুন</p>
+      <form id="loginForm">
+        <label>ইমেইল<input id="email" type="email" autocomplete="username" required placeholder="আপনার ইমেইল"></label>
+        <label>পাসওয়ার্ড<input id="password" type="password" autocomplete="current-password" required placeholder="পাসওয়ার্ড"></label>
+        <button class="btn primary full" type="submit">লগইন করুন</button>
+      </form>
+      <p id="loginError" class="error"></p>
+      <p class="tiny muted">অ্যাডমিনের তৈরি করা Firebase অ্যাকাউন্ট দিয়ে লগইন করুন।</p>
+    </div>
+  </div>
+
+  <div id="app" class="app hidden">
+    <aside class="sidebar" id="sidebar">
+      <div class="brand">
+        <div class="brand-mark small">গফ</div>
+        <div><strong>গোলখালি ফ্রেন্ডস ইউনিয়ন</strong><small>হিসাব ব্যবস্থাপনা</small></div>
+      </div>
+      <div class="side-user"><span class="avatar" id="userAvatar">গ</span><div><b id="userName">ব্যবহারকারী</b><small id="userRole">লোড হচ্ছে...</small></div></div>
+      <nav id="nav">
+        <button class="nav-item active" data-page="dashboard">▦ <span>ড্যাশবোর্ড</span></button>
+        <button class="nav-item admin-only" data-page="members">♙ <span>সদস্য ব্যবস্থাপনা</span></button>
+        <button class="nav-item" data-page="deposits">৳ <span>মাসিক জমা</span></button>
+        <button class="nav-item admin-only" data-page="investments">◈ <span>বিনিয়োগ ও লভ্যাংশ</span></button>
+        <button class="nav-item admin-only" data-page="expenses">⇄ <span>আয় ও ব্যয়</span></button>
+        <button class="nav-item" data-page="ledger">▤ <span>লেনদেনের খাতা</span></button>
+      </nav>
+      <div class="sidebar-bottom"><span class="online-dot"></span> Firebase ডেটাবেজ সংযোগ</div>
+    </aside>
+
+    <main class="main">
+      <header class="topbar">
+        <button id="menuBtn" class="icon-btn" aria-label="মেনু">☰</button>
+        <div><span class="eyebrow">স্বাগতম</span><strong id="pageTitle">ড্যাশবোর্ড</strong></div>
+        <button id="logoutBtn" class="btn ghost">লগআউট ↗</button>
+      </header>
+
+      <section id="page-dashboard" class="page">
+        <div class="page-heading"><div><p class="eyebrow">সমিতির সারসংক্ষেপ</p><h2>ড্যাশবোর্ড</h2><p class="muted">আপনার সমিতির বর্তমান আর্থিক চিত্র</p></div><span class="date-chip" id="today"></span></div>
+        <div class="stat-grid">
+          <article class="stat-card"><span>মোট সদস্য</span><strong id="statMembers">০</strong><small>নিবন্ধিত সদস্য</small></article>
+          <article class="stat-card"><span>মোট জমা</span><strong id="statDeposits">৳ ০</strong><small>সদস্যদের জমাকৃত অর্থ</small></article>
+          <article class="stat-card"><span>আদায়কৃত জরিমানা</span><strong id="statFines">৳ ০</strong><small>বাস্তবে আদায় হয়েছে</small></article>
+          <article class="stat-card"><span>বিনিয়োগ</span><strong id="statInvestments">৳ ০</strong><small>বর্তমানে বিনিয়োজিত</small></article>
+          <article class="stat-card"><span>লভ্যাংশ</span><strong id="statProfits">৳ ০</strong><small>প্রাপ্ত মুনাফা</small></article>
+          <article class="stat-card highlight"><span>মূল ব্যালেন্স</span><strong id="statBalance">৳ ০</strong><small>হাতে থাকা হিসাবকৃত অর্থ</small></article>
+        </div>
+        <div class="content-grid">
+          <article class="panel"><div class="panel-head"><div><h3>সাম্প্রতিক জমা</h3><p class="muted">সর্বশেষ ৮টি লেনদেন</p></div><button class="text-btn" data-goto="deposits">সব দেখুন →</button></div><div class="table-wrap"><table><thead><tr><th>তারিখ</th><th>সদস্য</th><th>মাস</th><th>জমা</th><th>জরিমানা আদায়</th></tr></thead><tbody id="recentDeposits"><tr><td colspan="5" class="empty">তথ্য লোড হচ্ছে...</td></tr></tbody></table></div></article>
+          <article class="panel balance-panel"><h3>হিসাবের সারাংশ</h3><div class="balance-line"><span>সদস্যদের জমা</span><b id="sumDeposits">৳ ০</b></div><div class="balance-line"><span>আদায়কৃত জরিমানা</span><b id="sumFines">৳ ০</b></div><div class="balance-line"><span>লভ্যাংশ</span><b id="sumProfit">৳ ০</b></div><div class="balance-line minus"><span>বিনিয়োগ</span><b id="sumInvestment">− ৳ ০</b></div><div class="balance-line minus"><span>খরচ</span><b id="sumExpenses">− ৳ ০</b></div><div class="balance-total"><span>মূল ব্যালেন্স</span><strong id="sumBalance">৳ ০</strong></div></article>
+        </div>
+      </section>
+
+      <section id="page-members" class="page hidden admin-only">
+        <div class="page-heading"><div><p class="eyebrow">সদস্য ডিরেক্টরি</p><h2>সদস্য ব্যবস্থাপনা</h2><p class="muted">সদস্যের তথ্য যোগ ও হালনাগাদ করুন</p></div></div>
+        <article class="panel">
+          <form id="memberForm" class="form-grid">
+            <label>সদস্য আইডি<select id="memberId" required></select></label>
+            <label>সদস্যের নাম<input id="memberName" required placeholder="পূর্ণ নাম"></label>
+            <label>মোবাইল নম্বর<input id="memberPhone" placeholder="01XXXXXXXXX"></label>
+            <label>মাসিক চাঁদা (টাকা)<input id="memberMonthly" type="number" min="0" value="1000" required></label>
+            <label>অবস্থা<select id="memberStatus"><option>সক্রিয়</option><option>নিষ্ক্রিয়</option></select></label>
+            <div class="form-action"><button class="btn primary" type="submit">সদস্য সংরক্ষণ</button></div>
+          </form>
+        </article>
+        <article class="panel">
+          <h3>সদস্য লগইন অ্যাকাউন্ট তৈরি</h3>
+          <p class="muted tiny">নির্বাচিত সদস্যের জন্য Firebase Authentication অ্যাকাউন্ট তৈরি হবে। সদস্য পরে ইমেইল ও পাসওয়ার্ড দিয়ে লগইন করতে পারবেন।</p>
+          <form id="memberAccountForm" class="form-grid">
+            <label>সদস্য নির্বাচন<select id="accountMember" required></select></label>
+            <label>সদস্যের ইমেইল<input id="accountEmail" type="email" required placeholder="member@example.com"></label>
+            <label>প্রাথমিক পাসওয়ার্ড<input id="accountPassword" type="password" minlength="6" required placeholder="কমপক্ষে ৬ অক্ষর"></label>
+            <div class="form-action"><button class="btn primary" type="submit">অ্যাকাউন্ট তৈরি করুন</button></div>
+          </form>
+          <p class="hint">অ্যাকাউন্ট তৈরি হলে সদস্যের Firebase UID স্বয়ংক্রিয়ভাবে তার সদস্য রেকর্ডে যুক্ত হবে। পাসওয়ার্ড কাউকে পাঠাবেন না; সদস্যকে নিরাপদভাবে জানাবেন।</p>
+        </article>
+        <article class="panel">
+          <h3>সদস্যের পাসওয়ার্ড রিসেট</h3>
+          <form id="resetPasswordForm" class="form-grid">
+            <label>সদস্যের ইমেইল<input id="resetEmail" type="email" required placeholder="যে ইমেইলে রিসেট লিংক যাবে"></label>
+            <div class="form-action"><button class="btn ghost" type="submit">রিসেট লিংক পাঠান</button></div>
+          </form>
+          <p class="hint">Firebase সদস্যের ইমেইলে পাসওয়ার্ড পরিবর্তনের লিংক পাঠাবে। অ্যাডমিন পুরোনো পাসওয়ার্ড দেখতে পারবেন না।</p>
+        </article>
+        <article class="panel"><div class="panel-head"><h3>সদস্য তালিকা</h3><input id="memberSearch" class="search" placeholder="নাম বা আইডি খুঁজুন"></div><div class="table-wrap"><table><thead><tr><th>আইডি</th><th>নাম</th><th>মোবাইল</th><th>মাসিক চাঁদা</th><th>অবস্থা</th><th>লগইন</th></tr></thead><tbody id="membersTable"></tbody></table></div></article>
+      </section>
+
+      <section id="page-deposits" class="page hidden">
+        <div class="page-heading"><div><p class="eyebrow">চাঁদা ও জরিমানা</p><h2 id="depositHeading">মাসিক জমা</h2><p class="muted">১১ তারিখ বা পরে জমা হলে ৫০ টাকা জরিমানা প্রযোজ্য</p></div></div>
+        <article class="panel admin-only">
+          <h3>নতুন জমা এন্ট্রি</h3>
+          <form id="depositForm" class="form-grid">
+            <label>সদস্য<select id="depositMember" required></select></label>
+            <label>কোন মাসের চাঁদা<select id="depositMonth" required></select></label>
+            <label>জমার তারিখ<input id="depositDate" type="date" required></label>
+            <label>জমার পরিমাণ (টাকা)<input id="depositAmount" type="number" min="1" value="1000" required></label>
+            <label>জরিমানা আদায়<select id="fineCollected"><option value="0">আদায় হয়নি</option><option value="50">৫০ টাকা আদায় হয়েছে</option></select></label>
+            <label>মন্তব্য<input id="depositNote" placeholder="ঐচ্ছিক"></label>
+            <div class="form-action"><button class="btn primary" type="submit">জমা সংরক্ষণ করুন</button></div>
+          </form>
+          <p class="hint">জরিমানা ১১ তারিখ থেকে ৫০ টাকা। জরিমানা আদায় না হলে সেটি মূল ব্যালেন্সে যোগ হবে না।</p>
+        </article>
+        <article class="panel"><div class="panel-head"><h3>জমার ইতিহাস</h3><span class="muted" id="depositCount"></span></div><div class="table-wrap"><table><thead><tr><th>তারিখ</th><th>সদস্য</th><th>মাস</th><th>জমা</th><th>জরিমানা</th><th>আদায়</th><th>রসিদ</th></tr></thead><tbody id="depositsTable"></tbody></table></div></article>
+      </section>
+
+      <section id="page-investments" class="page hidden admin-only">
+        <div class="page-heading"><div><p class="eyebrow">অর্থের ব্যবহার</p><h2>বিনিয়োগ ও লভ্যাংশ</h2></div></div>
+        <article class="panel"><h3>নতুন বিনিয়োগ</h3><form id="investmentForm" class="form-grid"><label>বিনিয়োগের বিবরণ<input id="investmentTitle" required></label><label>তারিখ<input id="investmentDate" type="date" required></label><label>বিনিয়োগের পরিমাণ<input id="investmentAmount" type="number" min="1" required></label><div class="form-action"><button class="btn primary">বিনিয়োগ সংরক্ষণ</button></div></form></article>
+        <article class="panel"><h3>লভ্যাংশ যোগ করুন</h3><form id="profitForm" class="form-grid"><label>বিবরণ<input id="profitTitle" required placeholder="যেমন: বিনিয়োগের মুনাফা"></label><label>প্রাপ্তির তারিখ<input id="profitDate" type="date" required></label><label>লভ্যাংশের পরিমাণ<input id="profitAmount" type="number" min="1" required></label><div class="form-action"><button class="btn primary">লভ্যাংশ সংরক্ষণ</button></div></form></article>
+        <article class="panel"><h3>বিনিয়োগ তালিকা</h3><div class="table-wrap"><table><thead><tr><th>তারিখ</th><th>বিবরণ</th><th>পরিমাণ</th></tr></thead><tbody id="investmentsTable"></tbody></table></div></article>
+      </section>
+
+      <section id="page-expenses" class="page hidden admin-only">
+        <div class="page-heading"><div><p class="eyebrow">আয়-ব্যয়ের হিসাব</p><h2>আয় ও ব্যয়</h2></div></div>
+        <article class="panel"><form id="expenseForm" class="form-grid"><label>ধরন<select id="expenseType"><option value="expense">খরচ</option><option value="income">অন্যান্য আয়</option></select></label><label>বিবরণ<input id="expenseTitle" required></label><label>তারিখ<input id="expenseDate" type="date" required></label><label>টাকার পরিমাণ<input id="expenseAmount" type="number" min="1" required></label><div class="form-action"><button class="btn primary">হিসাব সংরক্ষণ</button></div></form></article>
+      </section>
+
+      <section id="page-ledger" class="page hidden">
+        <div class="page-heading"><div><p class="eyebrow">লেনদেনের স্বচ্ছতা</p><h2>লেনদেনের খাতা</h2></div></div>
+        <article class="panel"><div class="table-wrap"><table><thead><tr><th>তারিখ</th><th>ধরন</th><th>বিবরণ</th><th>পরিমাণ</th></tr></thead><tbody id="ledgerTable"></tbody></table></div></article>
+      </section>
+      <footer>© <span id="year"></span> গোলখালি ফ্রেন্ডস ইউনিয়ন · হিসাব ব্যবস্থাপনা</footer>
+    </main>
+  </div>
+  <div id="toast" class="toast"></div>
+  <script type="module" src="app.js"></script>
+</body>
+</html>
