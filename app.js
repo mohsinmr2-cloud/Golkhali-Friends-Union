@@ -5,7 +5,7 @@ import { getFirestore, collection, doc, getDoc, getDocs, setDoc, addDoc, query, 
 import { firebaseConfig } from "./firebase-config.js";
 
 const app = initializeApp(firebaseConfig), auth = getAuth(app), db = getFirestore(app);
-const ADMIN_UID = "V9roeWnKUsPtVXPK72nBfrNpLgu2";
+const ADMIN_UID = "GCIhQs8QU4Z0bVXZqrapirnXc1N2";
 const $ = id => document.getElementById(id);
 const money = n => "৳ " + Number(n||0).toLocaleString("bn-BD");
 const bn = n => Number(n||0).toLocaleString("bn-BD");
