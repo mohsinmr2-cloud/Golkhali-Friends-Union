@@ -1,131 +1,327 @@
-import { initializeApp } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js";
-import { getAuth, onAuthStateChanged, signInWithEmailAndPassword, signOut, createUserWithEmailAndPassword, sendPasswordResetEmail } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js";
-import { deleteApp } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js";
-import { getFirestore, collection, doc, getDoc, getDocs, setDoc, addDoc, query, where, orderBy, limit, serverTimestamp } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js";
+import { initializeApp, deleteApp } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js";
+import { getAuth, onAuthStateChanged, signInWithEmailAndPassword, signOut, createUserWithEmailAndPassword, sendPasswordResetEmail, updatePassword, reauthenticateWithCredential, EmailAuthProvider, inMemoryPersistence, setPersistence } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js";
+import { getFirestore, collection, doc, getDoc, getDocs, setDoc, addDoc, updateDoc, deleteDoc, query, where, runTransaction, writeBatch } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js";
 import { firebaseConfig } from "./firebase-config.js";
 
 const app = initializeApp(firebaseConfig), auth = getAuth(app), db = getFirestore(app);
-const ADMIN_UID = "GCIhQs8QU4Z0bVXZqrapirnXc1N2";
+const NAME = 'গোয়ালখালী ফ্রেন্ডস ইউনিয়ন';
 const $ = id => document.getElementById(id);
-const money = n => "৳ " + Number(n||0).toLocaleString("bn-BD");
-const bn = n => Number(n||0).toLocaleString("bn-BD");
-const todayISO = () => new Date().toISOString().slice(0,10);
-const monthNames = ["জানুয়ারি","ফেব্রুয়ারি","মার্চ","এপ্রিল","মে","জুন","জুলাই","আগস্ট","সেপ্টেম্বর","অক্টোবর","নভেম্বর","ডিসেম্বর"];
-let currentUser=null, isAdmin=false, members=[], deposits=[], investments=[], profits=[], ledger=[];
+const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const tk = n => '৳ ' + Number(n || 0).toLocaleString('bn-BD');
+const today = () => new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Dhaka' });
+const sum = (a, k = 'amount') => a.reduce((s, x) => s + Number(x[k] || 0), 0);
+const toast = t => { $('toast').textContent = t; clearTimeout(toast.t); toast.t = setTimeout(() => $('toast').textContent = '', 4000); };
+const inp = (n, l, type = 'text', extra = 'required') => `<label>${l}<input name="${n}" type="${type}" ${type === 'number' ? 'min="0" step="1"' : ''} ${extra}></label>`;
+const sel = (n, l, opts) => `<label>${l}<select name="${n}" required>${opts.map(([v, t]) => `<option value="${esc(v)}">${esc(t)}</option>`).join('')}</select></label>`;
+const table = (h, rows) => rows.length ? `<div class="scroll"><table><tr>${h.map(x => `<th>${x}</th>`).join('')}</tr>${rows.map(r => `<tr>${r.map(c => `<td>${c}</td>`).join('')}</tr>`).join('')}</table></div>` : '<p>এখনো কোনো তথ্য নেই।</p>';
+const card = (title, body) => `<div class="card">${title ? `<h2>${title}</h2>` : ''}${body}</div>`;
+const stats = list => `<div class="stats">${list.map(([k, v]) => card('', `<small>${k}</small><strong>${v}</strong>`)).join('')}</div>`;
+const form = (id, body, btn) => `<form id="${id}"><div class="grid">${body}</div><button>${btn}</button></form>`;
 
-function toast(msg){const t=$("toast");t.textContent=msg;t.classList.add("show");setTimeout(()=>t.classList.remove("show"),2600)}
-function setOptions(el, rows, label){el.innerHTML=rows.map(x=>`<option value="${x.id}">${label(x)}</option>`).join("")}
-function showPage(name){document.querySelectorAll(".page").forEach(p=>p.classList.add("hidden"));$("page-"+name)?.classList.remove("hidden");document.querySelectorAll(".nav-item").forEach(b=>b.classList.toggle("active",b.dataset.page===name));$("pageTitle").textContent=({dashboard:"ড্যাশবোর্ড",members:"সদস্য ব্যবস্থাপনা",deposits:"মাসিক জমা",investments:"বিনিয়োগ ও লভ্যাংশ",expenses:"আয় ও ব্যয়",ledger:"লেনদেনের খাতা"})[name]||"ড্যাশবোর্ড";$("sidebar").classList.remove("open")}
-function adminOnly(){document.querySelectorAll(".admin-only").forEach(el=>el.classList.toggle("hidden",!isAdmin))}
-async function loadAll(){
-  if(isAdmin){
-    const [m,d,i,p,e]=await Promise.all([
-      getDocs(collection(db,"Members")),getDocs(collection(db,"deposits")),
-      getDocs(collection(db,"investments")),getDocs(collection(db,"dividends")),
-      getDocs(collection(db,"expenses"))
-    ]);
-    members=m.docs.map(x=>({id:x.id,...x.data()}));
-    deposits=d.docs.map(x=>({id:x.id,...x.data()})).sort((a,b)=>(b.date||"").localeCompare(a.date||""));
-    investments=i.docs.map(x=>({id:x.id,...x.data()}));
-    profits=p.docs.map(x=>({id:x.id,...x.data()}));
-    ledger=e.docs.map(x=>({id:x.id,...x.data()})).sort((a,b)=>(b.date||"").localeCompare(a.date||""));
-  }else{
-    // Member queries are constrained to their own UID/member ID to satisfy Firestore Rules.
-    const ownSnap=await getDocs(query(collection(db,"Members"),where("authUid","==",currentUser.uid)));
-    members=ownSnap.docs.map(x=>({id:x.id,...x.data()}));
-    const own=members[0];
-    if(own){
-      const ownDeposits=await getDocs(query(collection(db,"deposits"),where("memberId","==",own.id)));
-      deposits=ownDeposits.docs.map(x=>({id:x.id,...x.data()})).sort((a,b)=>(b.date||"").localeCompare(a.date||""));
-    }else deposits=[];
-    investments=[];profits=[];ledger=[];
+let user, isAdmin = false, me = null, page = 'home', month = today().slice(0, 7), D = {}, actions = {};
+
+const all = async (name, ...cond) => (await getDocs(cond.length ? query(collection(db, name), ...cond) : collection(db, name))).docs.map(d => ({ id: d.id, ...d.data() }));
+async function load() {
+  D = { members: [], deposits: [], loans: [], investments: [], ledger: [], bank: [] };
+  D.set = (await getDoc(doc(db, 'meta', 'settings'))).data() || {};
+  D.prof = (await getDoc(doc(db, 'profiles', user.uid))).data() || {};
+  if (isAdmin) {
+    await Promise.all(['members', 'deposits', 'loans', 'investments', 'ledger', 'bank'].map(async n => D[n] = await all(n)));
+  } else {
+    D.members = await all('members', where('authUid', '==', user.uid));
+    if (D.members[0]) for (const n of ['deposits', 'loans']) D[n] = await all(n, where('memberId', '==', D.members[0].id));
   }
-  renderAll();
+  me = D.members.find(m => m.authUid === user.uid) || null;
+  D.members.sort((a, b) => a.id.localeCompare(b.id));
+  for (const n of ['deposits', 'loans', 'investments', 'ledger', 'bank']) D[n].sort((a, b) => b.date.localeCompare(a.date));
 }
-function renderAll(){
-  const sum=(arr,key)=>arr.reduce((s,x)=>s+Number(x[key]||0),0);
-  const totalDeposits=sum(deposits,"amount"), fineCollected=sum(deposits,"fineCollected"), invested=sum(investments,"amount"), profit=sum(profits,"amount"), expenses=sum(ledger.filter(x=>x.type==="expense"),"amount"), otherIncome=sum(ledger.filter(x=>x.type==="income"),"amount");
-  const balance=totalDeposits+fineCollected+profit+otherIncome-invested-expenses;
-  $("statMembers").textContent=bn(members.length);$("statDeposits").textContent=money(totalDeposits);$("statFines").textContent=money(fineCollected);$("statInvestments").textContent=money(invested);$("statProfits").textContent=money(profit);$("statBalance").textContent=money(balance);
-  $("sumDeposits").textContent=money(totalDeposits);$("sumFines").textContent=money(fineCollected);$("sumProfit").textContent=money(profit+otherIncome);$("sumInvestment").textContent=money(invested);$("sumExpenses").textContent=money(expenses);$("sumBalance").textContent=money(balance);
-  $("recentDeposits").innerHTML=deposits.slice(0,8).map(x=>`<tr><td>${x.date||"—"}</td><td>${esc(x.memberName||x.memberId)}</td><td>${esc(x.monthLabel||"—")}</td><td>${money(x.amount)}</td><td>${money(x.fineCollected)}</td></tr>`).join("")||'<tr><td colspan="5" class="empty">এখনো কোনো জমা নেই</td></tr>';
-  $("membersTable").innerHTML=members.map(x=>`<tr><td>${x.id}</td><td>${esc(x.name||"নাম যোগ হয়নি")}</td><td>${esc(x.phone||"—")}</td><td>${money(x.monthlyAmount||1000)}</td><td>${esc(x.status||"সক্রিয়")}</td><td>${x.authUid?"<span class='status-ok'>অ্যাকাউন্ট আছে</span>":"<span class='status-pending'>নেই</span>"}</td></tr>`).join("")||'<tr><td colspan="6" class="empty">কোনো সদস্য পাওয়া যায়নি</td></tr>';
-  if($("accountMember")) setOptions($("accountMember"),members,x=>`${x.id} · ${x.name||"নাম নেই"}`);
-  $("depositsTable").innerHTML=deposits.map(x=>`<tr><td>${x.date||"—"}</td><td>${esc(x.memberName||x.memberId)}</td><td>${esc(x.monthLabel||"—")}</td><td>${money(x.amount)}</td><td>${money(x.fine)}</td><td>${money(x.fineCollected)}</td><td>${esc(x.receiptNo||"—")}</td></tr>`).join("")||'<tr><td colspan="7" class="empty">কোনো জমা নেই</td></tr>';
-  $("depositCount").textContent=bn(deposits.length)+"টি এন্ট্রি";
-  $("investmentsTable").innerHTML=investments.map(x=>`<tr><td>${x.date||"—"}</td><td>${esc(x.title)}</td><td>${money(x.amount)}</td></tr>`).join("")||'<tr><td colspan="3" class="empty">কোনো বিনিয়োগ নেই</td></tr>';
-  const allLedger=[...profits.map(x=>({...x,type:"income",title:x.title||"লভ্যাংশ"})),...ledger,...investments.map(x=>({...x,type:"investment",title:x.title}))].sort((a,b)=>(b.date||"").localeCompare(a.date||""));
-  $("ledgerTable").innerHTML=allLedger.map(x=>`<tr><td>${x.date||"—"}</td><td>${x.type==="expense"?"খরচ":x.type==="investment"?"বিনিয়োগ":"আয়"}</td><td>${esc(x.title||"—")}</td><td>${money(x.amount)}</td></tr>`).join("")||'<tr><td colspan="4" class="empty">লেনদেন নেই</td></tr>';
-  setOptions($("depositMember"),members,x=>`${x.id} · ${x.name||"নাম নেই"}`);
+const mname = id => D.members.find(m => m.id === id)?.name || id;
+const memberOpts = () => D.members.filter(m => m.active).map(m => [m.id, `${m.id} · ${m.name}`]);
+function money() {
+  const dep = sum(D.deposits) + sum(D.deposits, 'fine');
+  const income = sum(D.ledger.filter(x => x.type === 'income')), expense = sum(D.ledger.filter(x => x.type === 'expense'));
+  const back = D.investments.filter(x => x.returned != null);
+  const profit = sum(back, 'returned') - sum(back);
+  const invested = sum(D.investments.filter(x => x.returned == null));
+  const loanDue = sum(D.loans) - sum(D.loans, 'paid');
+  const fund = dep + income + profit - expense;
+  const bank = sum(D.bank.filter(x => x.type === 'in')) - sum(D.bank.filter(x => x.type === 'out'));
+  return { dep, income, expense, profit, invested, loanDue, fund, bank, cash: fund - invested - loanDue - bank };
 }
-function esc(s){return String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]))}
-function initFormOptions(){
-  const ids=Array.from({length:22},(_,i)=>({id:String(2401+i)}));
-  setOptions($("memberId"),ids,x=>x.id);
-  const months=[];const now=new Date();for(let i=0;i<24;i++){const d=new Date(now.getFullYear(),now.getMonth()-i,1);months.push({id:`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,"0")}`,label:`${monthNames[d.getMonth()]} ${d.getFullYear()}`})}
-  $("depositMonth").innerHTML=months.map(x=>`<option value="${x.id}">${x.label}</option>`).join("");
-  $("depositDate").value=todayISO();$("investmentDate").value=todayISO();$("profitDate").value=todayISO();$("expenseDate").value=todayISO();$("today").textContent=new Date().toLocaleDateString("bn-BD",{year:"numeric",month:"long",day:"numeric"});
+// সাল অনুযায়ী চাঁদা ঠিক করা থাকলে সেটি, না থাকলে সদস্যের বর্তমান চাঁদা
+const rate = (m, k) => D.set.rates?.[k.slice(0, 4)] ?? m.monthly;
+const myName = () => isAdmin ? D.prof.name || 'অ্যাডমিন' : me?.name || user.email;
+const avatar = big => photo(isAdmin ? D.prof.photo : me?.photo, myName(), big);
+function shrink(file) { // ছবি ছোট করে ৩২০×৩২০ করা হয়
+  return new Promise((ok, no) => {
+    const img = new Image(), url = URL.createObjectURL(file);
+    img.onload = () => { const c = document.createElement('canvas'), s = Math.min(img.width, img.height); c.width = c.height = 320;
+      c.getContext('2d').drawImage(img, (img.width - s) / 2, (img.height - s) / 2, s, s, 0, 0, 320, 320); URL.revokeObjectURL(url); ok(c.toDataURL('image/jpeg', 0.8)); };
+    img.onerror = () => no(new Error('ছবিটি খোলা যায়নি')); img.src = url;
+  });
 }
-$("loginForm").addEventListener("submit",async e=>{e.preventDefault();$("loginError").textContent="";try{await signInWithEmailAndPassword(auth,$("email").value.trim(),$("password").value)}catch(err){$("loginError").textContent=authMessage(err.code)}});
-function authMessage(code){
-  const messages={
-    "auth/invalid-credential":"ইমেইল বা পাসওয়ার্ড সঠিক নয়।",
-    "auth/api-key-not-valid":"Firebase API Key বৈধ নয়—Firebase Console-এর Web App Config যাচাই করুন।",
-    "auth/email-already-in-use":"এই ইমেইল দিয়ে আগে থেকেই অ্যাকাউন্ট আছে।",
-    "auth/invalid-email":"ইমেইল ঠিকানাটি সঠিক নয়।",
-    "auth/weak-password":"পাসওয়ার্ড আরও শক্তিশালী করুন (কমপক্ষে ৬ অক্ষর)।",
-    "auth/operation-not-allowed":"Firebase Console-এ Email/Password sign-in চালু করুন।",
-    "auth/user-not-found":"এই ইমেইলে কোনো সদস্য অ্যাকাউন্ট পাওয়া যায়নি।",
-    "auth/too-many-requests":"অনেকবার চেষ্টা হয়েছে। কিছুক্ষণ পরে আবার চেষ্টা করুন।",
-    "permission-denied":"Firestore Rules-এ অ্যাডমিনের অনুমতি যাচাই করুন।"
+let reportYear = today().slice(0, 4), editId = '', popupSeen = false;
+const FINE = 50;
+const photo = (src, name, big) => src?.startsWith('data:image/') ? `<img class="avatar ${big ? 'big' : ''}" src="${esc(src)}" alt="">` : `<span class="avatar ${big ? 'big' : ''}">${esc([...(name || '?')][0])}</span>`;
+const dmy = v => v ? v.split('-').reverse().join('/') : '—';
+const info = m => `<dl class="info">${[['পিতার নাম', m.father], ['নমিনি', m.nominee], ['মোবাইল', m.phone], ['এনআইডি', m.nid], ['জন্ম তারিখ', dmy(m.dob)], ['বর্তমান ঠিকানা', m.address], ['স্থায়ী ঠিকানা', m.permanent], ['যোগদানের তারিখ', dmy(m.joined)]].map(([k, v]) => `<dt>${k}</dt><dd>${esc(v || '—')}</dd>`).join('')}<dt>অবস্থা</dt><dd><span class="badge ${m.active ? '' : 'off'}">${m.active ? 'সক্রিয়' : 'নিষ্ক্রিয়'}</span></dd></dl>`;
+// জরিমানা শুরুর মাস থেকে ধরা হয়, যাতে পুরোনো হিসাবে হঠাৎ জরিমানা না বসে
+const fineFrom = () => D.set.fineFrom || '2026-12';
+function fineFor(m, k) {
+  const last = `${k}-10`;
+  if (k < fineFrom() || m.joined > last) return 0;
+  const d = D.deposits.find(x => x.memberId === m.id && x.type === 'monthly' && x.month === k);
+  if (d) return d.date > last ? Math.max(0, FINE - (d.fine || 0)) : 0;
+  return m.active && today() > last ? FINE : 0;
+}
+function fineDue(m, only = '') {
+  let total = 0; let [y, mo] = fineFrom().split('-').map(Number);
+  for (let k = fineFrom(); k <= today().slice(0, 7); ) {
+    if (k.startsWith(only)) total += fineFor(m, k);
+    mo === 12 ? (y++, mo = 1) : mo++; k = `${y}-${String(mo).padStart(2, '0')}`;
+  }
+  return total;
+}
+const paidTotal = m => sum(D.deposits.filter(d => d.memberId === m.id));
+function dueBoxes(m) {
+  const due = monthlyDue(m), fine = fineDue(m);
+  return stats([['মোট জমা', tk(paidTotal(m))], ['মোট বকেয়া', `<span class="due">${tk(due + fine)}</span>`], ['চাঁদা বকেয়া', tk(due)], ['জরিমানা বকেয়া', tk(fine)]]);
+}
+function popup() {
+  document.querySelector('.modal')?.remove();
+  if (isAdmin || !me || !me.active || popupSeen) return;
+  const k = today().slice(0, 7), day = +today().slice(8), fine = fineDue(me);
+  const unpaid = k >= me.joined.slice(0, 7) && !D.deposits.some(d => d.memberId === me.id && d.type === 'monthly' && d.month === k);
+  const lines = [];
+  if (unpaid && (day === 9 || day === 10) && k >= fineFrom() && me.joined <= `${k}-10`) lines.push(`এই মাসের চাঁদা ${tk(rate(me, k))} এখনো জমা হয়নি। ১০ তারিখের মধ্যে না দিলে ${tk(FINE)} জরিমানা যোগ হবে।`);
+  if (fine) lines.push(`আপনার ${tk(fine)} জরিমানা বকেয়া আছে।`);
+  if (!lines.length) return;
+  document.body.insertAdjacentHTML('beforeend', `<div class="modal" role="alertdialog" aria-modal="true"><div class="card"><h2>জরিমানার নোটিশ</h2>${lines.map(l => `<p>${l}</p>`).join('')}<button>বুঝেছি</button></div></div>`);
+  document.querySelector('.modal button').onclick = () => { popupSeen = true; document.querySelector('.modal').remove(); };
+}
+// সদস্যের যোগদানের মাস থেকে বেছে নেওয়া মাস পর্যন্ত মাসিক হিসাব
+function monthlyDue(m) {
+  let due = 0; let [y, mo] = m.joined.slice(0, 7).split('-').map(Number);
+  for (let k = m.joined.slice(0, 7); k <= today().slice(0, 7); ) {
+    if (m.active && !D.deposits.some(d => d.memberId === m.id && d.type === 'monthly' && d.month === k)) due += rate(m, k);
+    mo === 12 ? (y++, mo = 1) : mo++; k = `${y}-${String(mo).padStart(2, '0')}`;
+  }
+  return due;
+}
+const del = (col, id) => isAdmin ? `<button class="light" data-act="del" data-id="${col}/${esc(id)}">মুছুন</button>` : '';
+const depRows = list => list.map(d => [d.date, esc(mname(d.memberId)), d.type === 'monthly' ? d.month : 'এককালীন', tk(d.amount), tk(d.fine),
+  `<button class="light" data-act="receipt" data-id="${esc(d.id)}">রসিদ</button> ${isAdmin ? `<button class="light" data-act="edit" data-id="${esc(d.id)}">অঙ্ক বদলান</button>` : ''} ${del('deposits', d.id)}`]);
+const depHead = ['তারিখ', 'সদস্য', 'মাস/ধরন', 'টাকা', 'জরিমানা', ''];
+
+function onForm(id, fn, msg = 'সংরক্ষণ হয়েছে') {
+  const f = $(id); if (!f) return;
+  f.onsubmit = async e => {
+    e.preventDefault(); const b = f.querySelector('button'); b.disabled = true;
+    try { await fn(Object.fromEntries(new FormData(f))); await load(); render(); toast(msg); }
+    catch (err) { console.error(err); toast('হয়নি: ' + (err.code || err.message)); b.disabled = false; }
   };
-  return messages[code]||("কাজটি সম্পন্ন হয়নি: "+(code||"অজানা সমস্যা"));
 }
-$("logoutBtn").onclick=()=>signOut(auth);
-$("menuBtn").onclick=()=>$("sidebar").classList.toggle("open");
-$("nav").addEventListener("click",e=>{const b=e.target.closest("[data-page]");if(b)showPage(b.dataset.page)});
-document.querySelectorAll("[data-goto]").forEach(b=>b.onclick=()=>showPage(b.dataset.goto));
-$("memberForm").addEventListener("submit",async e=>{e.preventDefault();const id=$("memberId").value;try{await setDoc(doc(db,"Members",id),{name:$("memberName").value.trim(),phone:$("memberPhone").value.trim(),monthlyAmount:Number($("memberMonthly").value),status:$("memberStatus").value,updatedAt:serverTimestamp()},{merge:true});e.target.reset();$("memberMonthly").value=1000;await loadAll();toast("সদস্যের তথ্য সংরক্ষিত হয়েছে")}catch(err){toast("সংরক্ষণ ব্যর্থ: "+err.code)}});
-$("memberAccountForm").addEventListener("submit",async e=>{
-  e.preventDefault();
-  if(!isAdmin || currentUser?.uid!==ADMIN_UID) return toast("শুধু অ্যাডমিন এই কাজ করতে পারবেন");
-  const memberId=$("accountMember").value, member=members.find(x=>x.id===memberId);
-  const email=$("accountEmail").value.trim().toLowerCase(), password=$("accountPassword").value;
-  if(!member) return toast("আগে সদস্যের তথ্য সংরক্ষণ করুন");
-  if(member.authUid) return toast("এই সদস্যের লগইন অ্যাকাউন্ট আগে থেকেই আছে");
-  if(password.length<6) return toast("পাসওয়ার্ড কমপক্ষে ৬ অক্ষরের হতে হবে");
-  let secondaryApp;
-  try{
-    // Use a separate Firebase Auth instance so creating a member account does not sign the admin out.
-    secondaryApp=initializeApp(firebaseConfig,"member-account-"+Date.now());
-    const secondaryAuth=getAuth(secondaryApp);
-    const credential=await createUserWithEmailAndPassword(secondaryAuth,email,password);
-    await setDoc(doc(db,"Members",memberId),{email,authUid:credential.user.uid,accountCreatedAt:serverTimestamp(),updatedAt:serverTimestamp()},{merge:true});
-    await signOut(secondaryAuth);
-    await deleteApp(secondaryApp);
-    e.target.reset();
-    await loadAll();
-    toast("সদস্যের লগইন অ্যাকাউন্ট তৈরি হয়েছে");
-  }catch(err){
-    if(secondaryApp){try{await deleteApp(secondaryApp)}catch(_){}}
-    toast(authMessage(err.code));
-    console.error(err);
+
+const MONTHS = ['জানু','ফেব্রু','মার্চ','এপ্রিল','মে','জুন','জুলাই','আগস্ট','সেপ্টে','অক্টো','নভে','ডিসে'];
+let year = +today().slice(0, 4), bookId = '';
+// ১২ মাসের পাসবই: জমা হলে সিল, বকেয়া হলে লাল
+function passbook() {
+  const m = isAdmin ? (D.members.find(x => x.id === bookId) || D.members[0]) : me;
+  if (!m) return '';
+  const cells = MONTHS.map((name, i) => {
+    const k = `${year}-${String(i + 1).padStart(2, '0')}`;
+    const paid = D.deposits.some(d => d.memberId === m.id && d.type === 'monthly' && d.month === k);
+    const late = !paid && m.active && k >= m.joined.slice(0, 7) && k <= today().slice(0, 7);
+    return `<div class="seal ${paid ? 'paid' : late ? 'late' : ''}"><b>${name}</b>${paid ? 'পরিশোধিত' : late ? 'বকেয়া' : '—'}</div>`;
+  }).join('');
+  const years = []; for (let y = +today().slice(0, 4) + 1; y >= Math.min(+m.joined.slice(0, 4), year); y--) years.push(y);
+  return card('মাসিক জমার পাসবই', `<div class="grid">${isAdmin ? `<label>সদস্য<select id="bm">${D.members.map(x => `<option value="${esc(x.id)}" ${x.id === m.id ? 'selected' : ''}>${esc(x.id + ' · ' + x.name)}</option>`).join('')}</select></label>` : ''}<label>সাল<select id="by">${years.map(y => `<option ${y === year ? 'selected' : ''}>${y}</option>`).join('')}</select></label></div><div class="book">${cells}</div>`);
+}
+const PAGES = {
+  home: ['ড্যাশবোর্ড', () => {
+    if (!isAdmin) return PAGES.account[1]();
+    const x = money(), got = sum(D.deposits.filter(d => d.type === 'monthly' && d.month === today().slice(0, 7)));
+    const due = D.members.filter(m => m.active && m.joined.slice(0, 7) <= today().slice(0, 7) && !D.deposits.some(d => d.memberId === m.id && d.month === today().slice(0, 7))).reduce((s, m) => s + rate(m, today()), 0);
+    return `<div class="hero"><small>বর্তমান তহবিল</small><strong>${tk(x.fund)}</strong></div>` + stats([['সক্রিয় সদস্য', D.members.filter(m => m.active).length.toLocaleString('bn-BD')], ['এই মাসে জমা আদায়', tk(got)], ['এই মাসে বকেয়া', tk(due)]]) +
+      passbook() +
+      card('তহবিলের অবস্থা', stats([['ব্যাংক ব্যালেন্স', tk(x.bank)], ['হাতে নগদ', tk(x.cash)], ['বিনিয়োগে আছে', tk(x.invested)], ['ঋণ বকেয়া', tk(x.loanDue)]])) +
+      card('সাম্প্রতিক জমা', table(depHead, depRows(D.deposits.slice(0, 8))));
+  }],
+  account: ['আমার হিসাব', () => {
+    if (!me) return card('', 'আপনার লগইনের সাথে কোনো সদস্য রেকর্ড যুক্ত নেই।');
+    const mine = D.deposits.filter(d => d.memberId === me.id), loan = D.loans.filter(l => l.memberId === me.id);
+    return dueBoxes(me) + passbook() + stats([['মাসিক জমা', tk(sum(mine.filter(d => d.type === 'monthly')))], ['এককালীন জমা', tk(sum(mine.filter(d => d.type === 'onetime')))], ['ঋণ বকেয়া', tk(sum(loan) - sum(loan, 'paid'))]]) +
+      card('আমার সাম্প্রতিক জমা', table(depHead, depRows(mine)));
+  }],
+  profile: ['আমার প্রোফাইল', () => {
+    const head = `<div class="center">${avatar(true)}<h2>${esc(myName())}</h2><p>${esc(isAdmin ? D.prof.role || 'অ্যাডমিন' : 'সদস্য')}<br>${esc(user.email)}</p></div>`;
+    if (isAdmin) return card('', head + form('fpr', `<label>ছবি<input type="file" name="file" accept="image/*"></label>` + inp('name', 'নাম', 'text', `required value="${esc(D.prof.name)}"`) + inp('role', 'পদবী', 'text', `value="${esc(D.prof.role)}"`) + inp('phone', 'মোবাইল', 'tel', `value="${esc(D.prof.phone)}"`) + inp('address', 'ঠিকানা', 'text', `value="${esc(D.prof.address)}"`), 'প্রোফাইল সংরক্ষণ'));
+    if (!me) return card('', head + 'কোনো সদস্য রেকর্ড যুক্ত নেই।');
+    return card('', head) + dueBoxes(me) + card('সদস্য তথ্য', info(me));
+  }],
+  members: ['সদস্য', () => {
+    const m = D.members.find(x => x.id === editId) || {};
+    const text = (k, l, type = 'text') => inp(k, l, type, `value="${esc(m[k])}"`);
+    return card(m.id ? `সদস্য সম্পাদনা: ${esc(m.name)}` : 'নতুন সদস্য', form('fm',
+        inp('id', 'সদস্য আইডি (যেমন 2401)', 'text', `required pattern="[A-Za-z0-9\\-]+" value="${esc(m.id)}" ${m.id ? 'readonly' : ''}`) + inp('name', 'নাম', 'text', `required value="${esc(m.name)}"`) +
+        `<label>ছবি<input type="file" name="file" accept="image/*"></label>` + text('father', 'পিতার নাম') + text('nominee', 'নমিনি') + text('phone', 'মোবাইল', 'tel') + text('nid', 'এনআইডি') + text('dob', 'জন্ম তারিখ', 'date') + text('address', 'বর্তমান ঠিকানা') + text('permanent', 'স্থায়ী ঠিকানা') +
+        inp('monthly', 'মাসিক জমা', 'number', `required value="${m.monthly || 1000}"`) + inp('joined', 'যোগদানের তারিখ', 'date', `required value="${m.joined || today()}"`) +
+        sel('active', 'অবস্থা', m.active === false ? [['0', 'নিষ্ক্রিয়'], ['1', 'সক্রিয়']] : [['1', 'সক্রিয়'], ['0', 'নিষ্ক্রিয়']]), 'সংরক্ষণ') + (m.id ? '<p><button class="light" data-act="member" data-id="">নতুন সদস্য ফর্ম</button></p>' : '')) +
+      (m.id ? dueBoxes(m) + card('প্রোফাইল', `<div class="center">${photo(m.photo, m.name, true)}</div>` + info(m)) : '') +
+      card('সদস্যের লগইন তৈরি', form('fa', sel('id', 'সদস্য', D.members.filter(x => !x.authUid).map(x => [x.id, `${x.id} · ${x.name}`])) + inp('email', 'ইমেইল', 'email') + inp('password', 'অস্থায়ী পাসওয়ার্ড', 'password', 'required minlength="6"'), 'অ্যাকাউন্ট তৈরি')) +
+      card('সদস্য তালিকা', table(['আইডি', 'নাম', 'মোট জমা', 'মোট বকেয়া', 'অবস্থা', 'লগইন', ''], D.members.map(x => [esc(x.id), esc(x.name), tk(paidTotal(x)), tk(monthlyDue(x) + fineDue(x)), x.active ? 'সক্রিয়' : 'নিষ্ক্রিয়', x.authUid ? 'আছে' : 'নেই', `<button class="light" data-act="member" data-id="${esc(x.id)}">দেখুন / সম্পাদনা</button>`])));
+  }],
+  monthly: ['মাসিক জমা', () => {
+    const rows = D.members.filter(m => m.joined.slice(0, 7) <= month && (isAdmin ? true : m.id === me?.id)).map(m => {
+      const d = D.deposits.find(x => x.memberId === m.id && x.type === 'monthly' && x.month === month);
+      return [esc(m.name), tk(rate(m, month)), tk(d?.amount), d ? '<span class="ok">পরিশোধিত</span>' : '<span class="due">বকেয়া</span>'];
+    });
+    return (isAdmin ? card('নতুন মাসিক জমা', form('fd', sel('memberId', 'সদস্য', memberOpts()) + inp('month', 'মাস', 'month', `required value="${month}"`) + inp('amount', 'চাঁদার অঙ্ক (বদলানো যাবে)', 'number', 'required min="1"') + inp('date', 'জমার তারিখ', 'date', `required value="${today()}"`) + inp('fine', 'জরিমানা আদায় (১০ তারিখের পরে ৫০)', 'number', 'value="0"'), 'জমা নিন')) + card('সাল অনুযায়ী চাঁদা', form('fy', inp('y', 'সাল', 'number', 'required min="2000" max="2100"') + inp('v', 'ওই সালের মাসিক চাঁদা', 'number', 'required min="1"'), 'ঠিক করুন') + table(['সাল', 'চাঁদা (সব সদস্য)', ''], Object.entries(D.set.rates || {}).filter(([, v]) => v != null).map(([y, v]) => [y, tk(v), `<button class="light" data-act="unrate" data-id="${esc(y)}">বাতিল</button>`]))) : '') +
+      card('মাসভিত্তিক অবস্থা', `<label>মাস<input type="month" id="mp" value="${month}"></label>` + table(['সদস্য', 'নির্ধারিত', 'জমা', 'অবস্থা'], rows)) +
+      card('জমার তালিকা', table(depHead, depRows(D.deposits.filter(d => d.type === 'monthly' && d.month === month))));
+  }],
+  onetime: ['এককালীন জমা', () => {
+    const target = D.set.onetime || 0, list = D.deposits.filter(d => d.type === 'onetime');
+    return stats([['নির্ধারিত (প্রতি সদস্য)', tk(target)], ['মোট আদায়', tk(sum(list))]]) +
+      (isAdmin ? card('নতুন এককালীন জমা', form('fo', sel('memberId', 'সদস্য', memberOpts()) + inp('amount', 'টাকা', 'number', 'required min="1"') + inp('date', 'তারিখ', 'date', `required value="${today()}"`), 'জমা নিন')) +
+        card('সদস্যভিত্তিক', table(['সদস্য', 'জমা', 'বাকি'], D.members.map(m => { const p = sum(list.filter(d => d.memberId === m.id)); return [esc(m.name), tk(p), tk(Math.max(0, target - p))]; }))) : '') +
+      card('রেকর্ড', table(depHead, depRows(list)));
+  }],
+  invest: ['বিনিয়োগ', () => stats([['চলমান বিনিয়োগ', tk(money().invested)], ['ফেরত থেকে লাভ', tk(money().profit)]]) +
+    card('নতুন বিনিয়োগ', form('fi', inp('title', 'প্রকল্প/খাত') + inp('amount', 'টাকা', 'number', 'required min="1"') + inp('date', 'তারিখ', 'date', `required value="${today()}"`), 'যোগ করুন')) +
+    card('বিনিয়োগ তালিকা', table(['তারিখ', 'খাত', 'টাকা', 'ফেরত', ''], D.investments.map(i => [i.date, esc(i.title), tk(i.amount), i.returned != null ? tk(i.returned) : 'চলমান', del('investments', i.id)]))) +
+    (D.investments.some(i => i.returned == null) ? card('বিনিয়োগ ফেরত', form('fr', sel('id', 'বিনিয়োগ', D.investments.filter(i => i.returned == null).map(i => [i.id, `${i.title} (${i.amount})`])) + inp('returned', 'মোট ফেরত (আসল+লাভ)', 'number'), 'ফেরত লিখুন')) : '')],
+  loans: ['ঋণ', () => (isAdmin ? card('ঋণ বিতরণ', form('fl', sel('memberId', 'সদস্য', memberOpts()) + inp('amount', 'টাকা', 'number', 'required min="1"') + inp('date', 'তারিখ', 'date', `required value="${today()}"`), 'ঋণ দিন')) +
+      (D.loans.some(l => l.paid < l.amount) ? card('কিস্তি আদায়', form('fp', sel('id', 'ঋণ', D.loans.filter(l => l.paid < l.amount).map(l => [l.id, `${mname(l.memberId)} · বাকি ${l.amount - l.paid}`])) + inp('pay', 'টাকা', 'number', 'required min="1"'), 'আদায় লিখুন')) : '') : '') +
+    card('ঋণের তালিকা', table(['তারিখ', 'সদস্য', 'ঋণ', 'আদায়', 'বাকি', ''], D.loans.map(l => [l.date, esc(mname(l.memberId)), tk(l.amount), tk(l.paid), tk(l.amount - l.paid), del('loans', l.id)])))],
+  ledger: ['জমা-খরচ', () => card('আয় বা ব্যয় যোগ', form('fg', sel('type', 'ধরন', [['expense', 'খরচ'], ['income', 'আয়']]) + inp('title', 'বিবরণ') + inp('amount', 'টাকা', 'number', 'required min="1"') + inp('date', 'তারিখ', 'date', `required value="${today()}"`), 'যোগ করুন')) +
+    card('খতিয়ান', table(['তারিখ', 'ধরন', 'বিবরণ', 'টাকা', ''], D.ledger.map(l => [l.date, l.type === 'income' ? 'আয়' : 'খরচ', esc(l.title), tk(l.amount), del('ledger', l.id)])))],
+  bank: ['ব্যাংক হিসাব', () => stats([['ব্যাংক ব্যালেন্স', tk(money().bank)], ['হাতে নগদ', tk(money().cash)]]) +
+    card('ব্যাংক লেনদেন', form('fb', sel('type', 'ধরন', [['in', 'ব্যাংকে জমা'], ['out', 'ব্যাংক থেকে তোলা']]) + inp('title', 'বিবরণ') + inp('amount', 'টাকা', 'number', 'required min="1"') + inp('date', 'তারিখ', 'date', `required value="${today()}"`), 'যোগ করুন')) +
+    card('', table(['তারিখ', 'ধরন', 'বিবরণ', 'টাকা', ''], D.bank.map(l => [l.date, l.type === 'in' ? 'জমা' : 'তোলা', esc(l.title), tk(l.amount), del('bank', l.id)])))],
+  receipts: ['রসিদ', () => card('', table(depHead, depRows(D.deposits)))],
+  report: ['রিপোর্ট', () => {
+    const years = [...new Set([today().slice(0, 4), ...[...D.deposits, ...D.ledger, ...D.investments].map(r => r.date.slice(0, 4)), ...D.deposits.filter(d => d.month).map(d => d.month.slice(0, 4)), ...D.members.map(m => m.joined.slice(0, 4))])].sort().reverse();
+    const pick = `<label>সাল<select id="ry"><option value="all">সব বছর</option>${years.map(y => `<option ${y === reportYear ? 'selected' : ''}>${y}</option>`).join('')}</select></label><button data-act="print">প্রিন্ট</button><p></p>`;
+    if (reportYear !== 'all') {
+      const Y = reportYear, inY = r => r.date.startsWith(Y);
+      // জমার তারিখ যে সালেরই হোক, মাসিক চাঁদা ধরা হয় যে সালের চাঁদা সেই সালে
+      const dep = D.deposits.filter(d => (d.month || d.date).startsWith(Y));
+      const income = sum(D.ledger.filter(r => inY(r) && r.type === 'income')), expense = sum(D.ledger.filter(r => inY(r) && r.type === 'expense'));
+      const due = m => { let t = 0; for (let i = 1; i <= 12; i++) { const k = `${Y}-${String(i).padStart(2, '0')}`; if (m.active && k >= m.joined.slice(0, 7) && k <= today().slice(0, 7) && !dep.some(d => d.memberId === m.id && d.month === k)) t += rate(m, k); } return t; };
+      return pick + card(`${Y} সালের হিসাব`, table(['খাত', 'টাকা'], [['মাসিক জমা', tk(sum(dep.filter(d => d.type === 'monthly')))], ['এককালীন জমা', tk(sum(dep.filter(d => d.type === 'onetime')))], ['জরিমানা', tk(sum(dep, 'fine'))], ['অন্যান্য আয়', tk(income)], ['খরচ', tk(expense)], ['ওই সালে বিনিয়োগ', tk(sum(D.investments.filter(inY)))]])) +
+        card('সদস্যভিত্তিক হিসাব', table(['সদস্য', 'জমা', 'চাঁদা বকেয়া', 'জরিমানা বকেয়া'], D.members.map(m => [esc(m.name), tk(sum(dep.filter(d => d.memberId === m.id))), tk(due(m)), tk(fineDue(m, Y))])));
+    }
+    const x = money(); return pick +
+    card('সার্বিক হিসাব', table(['খাত', 'টাকা'], [['সদস্য জমা ও জরিমানা', tk(x.dep)], ['অন্যান্য আয়', tk(x.income)], ['বিনিয়োগের লাভ/ক্ষতি', tk(x.profit)], ['খরচ', tk(x.expense)], ['মোট তহবিল', tk(x.fund)]])) +
+    card('সদস্যভিত্তিক হিসাব', table(['সদস্য', 'মোট জমা', 'চাঁদা বকেয়া', 'জরিমানা বকেয়া'], D.members.map(m => [esc(m.name), tk(paidTotal(m)), tk(monthlyDue(m)), tk(fineDue(m))]))); }],
+  info: ['তথ্য ও যোগাযোগ', () => card(NAME, table(['তথ্য', 'বিবরণ'], [['ঠিকানা', esc(D.set.address)], ['ফোন', esc(D.set.phone)], ['ব্যাংক / মোবাইল ব্যাংকিং', esc(D.set.account)]])) +
+    (isAdmin ? card('তথ্য সম্পাদনা', form('fs', ['address:ঠিকানা', 'phone:ফোন', 'account:ব্যাংক/বিকাশ তথ্য', 'onetime:এককালীন জমার পরিমাণ'].map(s => { const [k, l] = s.split(':'); return inp(k, l, k === 'onetime' ? 'number' : 'text', `value="${esc(D.set[k])}"`).replace(' required', ''); }).join(''), 'সংরক্ষণ')) : '')],
+  committee: ['কমিটি', () => card('পরিচালনা কমিটি', table(['পদবী', 'নাম', 'মোবাইল'], (D.set.committee || '').split('\n').filter(Boolean).map(l => l.split(',').map(esc)))) +
+    (isAdmin ? card('কমিটি সম্পাদনা', `<form id="fc"><label>প্রতি লাইনে: পদবী, নাম, মোবাইল<textarea name="committee" rows="7">${esc(D.set.committee)}</textarea></label><button>সংরক্ষণ</button></form>`) : '')],
+  password: ['পাসওয়ার্ড বদলান', () => card('', form('fw', inp('old', 'বর্তমান পাসওয়ার্ড', 'password') + inp('a', 'নতুন পাসওয়ার্ড', 'password', 'required minlength="6"') + inp('b', 'আবার লিখুন', 'password', 'required minlength="6"'), 'বদলান'))]
+};
+const ADMIN_ONLY = ['members', 'invest', 'ledger', 'bank', 'report'];
+
+function receipt(id) {
+  const d = D.deposits.find(x => x.id === id);
+  $('main').innerHTML = card(`${NAME} — মানি রসিদ`, table(['বিষয়', 'বিবরণ'], [['রসিদ নং', esc(d.receipt)], ['তারিখ', d.date], ['সদস্য', esc(mname(d.memberId))], ['ধরন/মাস', d.type === 'monthly' ? d.month : 'এককালীন'], ['জমা', tk(d.amount)], ['জরিমানা', tk(d.fine)], ['মোট', tk(d.amount + (d.fine || 0))]])) + '<button data-act="print">প্রিন্ট</button> <button class="light" data-act="back">ফিরে যান</button>';
+  bindActions();
+}
+actions = {
+  print: () => window.print(), back: () => render(), receipt,
+  member: id => { editId = id; render(); scrollTo(0, 0); },
+  edit: id => {
+    const d = D.deposits.find(x => x.id === id);
+    $('main').innerHTML = card(`${esc(mname(d.memberId))} · ${d.type === 'monthly' ? d.month : 'এককালীন'}`, form('fe', inp('amount', 'নতুন অঙ্ক', 'number', `required min="1" value="${d.amount}"`) + inp('fine', 'জরিমানা', 'number', `required value="${d.fine || 0}"`), 'সংরক্ষণ')) + '<button class="light" data-act="back">ফিরে যান</button>';
+    bindActions(); onForm('fe', f => updateDoc(doc(db, 'deposits', id), { amount: +f.amount, fine: +f.fine }));
+  },
+  unrate: async y => { try { await setDoc(doc(db, 'meta', 'settings'), { rates: { [y]: null } }, { merge: true }); await load(); render(); } catch (e) { toast(e.code); } },
+  del: async (path, b) => {
+    if (b.dataset.sure !== '1') { b.dataset.sure = '1'; b.textContent = 'নিশ্চিত?'; return; }
+    try { await deleteDoc(doc(db, path)); await load(); render(); toast('মোছা হয়েছে'); } catch (e) { toast(e.code); }
   }
+};
+function bindActions() { document.querySelectorAll('[data-act]').forEach(b => b.onclick = () => actions[b.dataset.act](b.dataset.id, b)); }
+
+const deposit = async (id, data) => runTransaction(db, async t => {
+  const ref = id ? doc(db, 'deposits', id) : doc(collection(db, 'deposits'));
+  if (id && (await t.get(ref)).exists()) throw new Error('এই মাসের জমা আগেই নেওয়া হয়েছে');
+  t.set(ref, { ...data, receipt: 'GFU-' + Date.now() });
 });
-$("resetPasswordForm").addEventListener("submit",async e=>{
-  e.preventDefault();
-  if(!isAdmin || currentUser?.uid!==ADMIN_UID) return toast("শুধু অ্যাডমিন এই কাজ করতে পারবেন");
-  const email=$("resetEmail").value.trim().toLowerCase();
-  try{
-    await sendPasswordResetEmail(auth,email);
-    e.target.reset();
-    toast("পাসওয়ার্ড রিসেট লিংক ইমেইলে পাঠানো হয়েছে");
-  }catch(err){toast(authMessage(err.code));console.error(err)}
+
+function bindForms() {
+  const add = (col, o) => addDoc(collection(db, col), o);
+  onForm('fm', async f => {
+    if (f.id !== editId && D.members.some(m => m.id === f.id)) throw new Error('এই আইডি আছে। তালিকা থেকে সম্পাদনা চাপুন');
+    const data = { monthly: +f.monthly, active: f.active === '1' };
+    for (const k of ['name', 'father', 'nominee', 'phone', 'nid', 'dob', 'address', 'permanent', 'joined']) data[k] = f[k];
+    if (f.file?.size) data.photo = await shrink(f.file);
+    await setDoc(doc(db, 'members', f.id), data, { merge: true });
+    editId = f.id;
+  });
+  onForm('fa', async f => {
+    const second = initializeApp(firebaseConfig, 'm' + Date.now());
+    try {
+      const a = getAuth(second); await setPersistence(a, inMemoryPersistence);
+      const { user: u } = await createUserWithEmailAndPassword(a, f.email, f.password);
+      try { const b = writeBatch(db); b.update(doc(db, 'members', f.id), { authUid: u.uid }); b.set(doc(db, 'users', u.uid), { memberId: f.id }); await b.commit(); }
+      catch (e) { await u.delete(); throw e; }
+    } finally { await deleteApp(second); }
+  }, 'অ্যাকাউন্ট তৈরি হয়েছে');
+  onForm('fd', f => { month = f.month; return deposit(`${f.memberId}_${f.month}`, { memberId: f.memberId, type: 'monthly', month: f.month, date: f.date, fine: +f.fine || 0, amount: +f.amount }); });
+  onForm('fo', f => deposit(null, { memberId: f.memberId, type: 'onetime', date: f.date, amount: +f.amount, fine: 0 }));
+  onForm('fy', f => setDoc(doc(db, 'meta', 'settings'), { rates: { [f.y]: +f.v } }, { merge: true }));
+  onForm('fpr', async f => {
+    const data = isAdmin ? { name: f.name, role: f.role, phone: f.phone, address: f.address } : {};
+    if (f.file?.size) data.photo = await shrink(f.file);
+    await setDoc(doc(db, 'profiles', user.uid), data, { merge: true });
+  });
+  const fd = $('fd'); if (fd) { const set = () => { const m = D.members.find(x => x.id === fd.memberId.value); if (!m) return; const k = fd.month.value || month; fd.amount.value = rate(m, k); fd.fine.value = k >= fineFrom() && m.joined <= `${k}-10` && fd.date.value > `${k}-10` ? FINE : 0; }; fd.memberId.onchange = fd.month.onchange = fd.date.onchange = set; set(); }
+  const ry = $('ry'); if (ry) ry.onchange = () => { reportYear = ry.value; render(); };
+  onForm('fi', f => add('investments', { title: f.title, amount: +f.amount, date: f.date }));
+  onForm('fr', f => updateDoc(doc(db, 'investments', f.id), { returned: +f.returned }));
+  onForm('fl', f => add('loans', { memberId: f.memberId, amount: +f.amount, date: f.date, paid: 0 }));
+  onForm('fp', f => runTransaction(db, async t => {
+    const r = doc(db, 'loans', f.id), l = (await t.get(r)).data();
+    if (+f.pay > l.amount - l.paid) throw new Error('বাকির চেয়ে বেশি');
+    t.update(r, { paid: l.paid + +f.pay });
+  }));
+  onForm('fg', f => add('ledger', { type: f.type, title: f.title, amount: +f.amount, date: f.date }));
+  onForm('fb', f => add('bank', { type: f.type, title: f.title, amount: +f.amount, date: f.date }));
+  onForm('fs', f => setDoc(doc(db, 'meta', 'settings'), { ...f, onetime: +f.onetime || 0 }, { merge: true }));
+  onForm('fc', f => setDoc(doc(db, 'meta', 'settings'), f, { merge: true }));
+  onForm('fw', async f => {
+    if (f.a !== f.b) throw new Error('নতুন পাসওয়ার্ড দুটি মেলেনি');
+    await reauthenticateWithCredential(user, EmailAuthProvider.credential(user.email, f.old));
+    await updatePassword(user, f.a);
+  }, 'পাসওয়ার্ড বদলানো হয়েছে');
+  const by = $('by'); if (by) by.onchange = () => { year = +by.value; render(); };
+  const bm = $('bm'); if (bm) bm.onchange = () => { bookId = bm.value; render(); };
+  const mp = $('mp'); if (mp) mp.onchange = () => { if (mp.value) { month = mp.value; render(); } };
+}
+
+function render() {
+  const keys = Object.keys(PAGES).filter(k => isAdmin || !ADMIN_ONLY.includes(k));
+  if (!keys.includes(page)) page = 'home';
+  $('root').innerHTML = `<header><button class="light" id="menu" aria-label="মেনু">☰</button><img src="logo.png" alt=""><b>${NAME}</b><button class="light" data-page="profile" aria-label="প্রোফাইল" style="padding:0;background:none">${avatar()}</button><button class="light" id="out">লগআউট</button></header>
+    <aside id="side"><div class="me">${avatar()}<b>${esc(myName())}</b></div>${keys.map(k => `<button data-page="${k}" class="${k === page ? 'on' : ''}">${PAGES[k][0]}</button>`).join('')}</aside>
+    <main id="main"><h1>${PAGES[page][0]}</h1>${PAGES[page][1]()}</main>`;
+  $('menu').onclick = e => { e.stopPropagation(); $('side').classList.toggle('open'); };
+  $('main').onclick = () => $('side').classList.remove('open');
+  $('out').onclick = () => signOut(auth);
+  document.querySelectorAll('[data-page]').forEach(b => b.onclick = () => { page = b.dataset.page; render(); scrollTo(0, 0); });
+  bindActions(); bindForms();
+  if (['home', 'account', 'profile'].includes(page)) popup(); else document.querySelector('.modal')?.remove();
+}
+function loginScreen() {
+  $('root').innerHTML = `<div class="login"><div class="card"><img src="logo.png" alt="লোগো"><h1>${NAME}</h1><form id="lf">${inp('email', 'ইমেইল', 'email')}${inp('password', 'পাসওয়ার্ড', 'password')}<button>লগইন করুন</button></form><p><button class="light" id="forgot">পাসওয়ার্ড ভুলে গেছেন?</button></p></div></div>`;
+  $('lf').onsubmit = e => { e.preventDefault(); const f = new FormData(e.target); signInWithEmailAndPassword(auth, f.get('email'), f.get('password')).catch(err => toast('লগইন হয়নি: ' + err.code)); };
+  $('forgot').onclick = () => { const m = $('lf').email.value; if (!m) return toast('আগে ইমেইল লিখুন'); sendPasswordResetEmail(auth, m).then(() => toast('রিসেট লিংক ইমেইলে যাবে')).catch(e => toast(e.code)); };
+}
+onAuthStateChanged(auth, async u => {
+  user = u; page = 'home'; popupSeen = false; editId = ''; document.querySelector('.modal')?.remove();
+  if (!u) return loginScreen();
+  try { isAdmin = (await getDoc(doc(db, 'admins', u.uid))).exists(); await load(); render(); }
+  catch (e) { console.error(e); loginScreen(); toast('তথ্য আনা যায়নি: ' + e.code + ' (Rules যাচাই করুন)'); }
 });
-$("depositForm").addEventListener("submit",async e=>{e.preventDefault();const memberId=$("depositMember").value,member=members.find(x=>x.id===memberId);if(!member)return toast("সদস্য নির্বাচন করুন");const date=$("depositDate").value,day=Number(date.slice(-2)),fine=day>10?50:0,fineCollected=Number($("fineCollected").value);if(fineCollected>fine)return toast("জরিমানার পরিমাণ নিয়মের সঙ্গে মিলছে না");const month=$("depositMonth").value,monthLabel=monthNames[Number(month.slice(5))-1]+" "+month.slice(0,4),receiptNo="GFU-"+Date.now();try{await addDoc(collection(db,"deposits"),{memberId,memberName:member.name||"",date,month,monthLabel,amount:Number($("depositAmount").value),fine,fineCollected,note:$("depositNote").value.trim(),receiptNo,createdBy:currentUser.uid,createdAt:serverTimestamp()});e.target.reset();$("depositDate").value=todayISO();$("depositAmount").value=1000;await loadAll();toast("জমা সংরক্ষিত · রসিদ "+receiptNo)}catch(err){toast("জমা সংরক্ষণ ব্যর্থ: "+err.code)}});
-$("investmentForm").addEventListener("submit",async e=>{e.preventDefault();try{await addDoc(collection(db,"investments"),{title:$("investmentTitle").value.trim(),date:$("investmentDate").value,amount:Number($("investmentAmount").value),createdBy:currentUser.uid,createdAt:serverTimestamp()});e.target.reset();$("investmentDate").value=todayISO();await loadAll();toast("বিনিয়োগ সংরক্ষণ হয়েছে")}catch(err){toast("ব্যর্থ: "+err.code)}});
-$("profitForm").addEventListener("submit",async e=>{e.preventDefault();try{await addDoc(collection(db,"dividends"),{title:$("profitTitle").value.trim(),date:$("profitDate").value,amount:Number($("profitAmount").value),createdBy:currentUser.uid,createdAt:serverTimestamp()});e.target.reset();$("profitDate").value=todayISO();await loadAll();toast("লভ্যাংশ সংরক্ষণ হয়েছে")}catch(err){toast("ব্যর্থ: "+err.code)}});
-$("expenseForm").addEventListener("submit",async e=>{e.preventDefault();try{await addDoc(collection(db,"expenses"),{title:$("expenseTitle").value.trim(),date:$("expenseDate").value,type:$("expenseType").value,amount:Number($("expenseAmount").value),createdBy:currentUser.uid,createdAt:serverTimestamp()});e.target.reset();$("expenseDate").value=todayISO();await loadAll();toast("হিসাব সংরক্ষণ হয়েছে")}catch(err){toast("ব্যর্থ: "+err.code)}});
-$("memberSearch").addEventListener("input",()=>{const q=$("memberSearch").value.toLowerCase();document.querySelectorAll("#membersTable tr").forEach(r=>r.classList.toggle("hidden",!r.textContent.toLowerCase().includes(q)))});
-onAuthStateChanged(auth,async user=>{currentUser=user;if(!user){$("app").classList.add("hidden");$("loginScreen").classList.remove("hidden");return}isAdmin=user.uid===ADMIN_UID;$("loginScreen").classList.add("hidden");$("app").classList.remove("hidden");$("userName").textContent=user.email||"সদস্য";$("userRole").textContent=isAdmin?"অ্যাডমিন":"সদস্য";$("userAvatar").textContent=isAdmin?"অ্যা":"স";adminOnly();initFormOptions();try{await loadAll();showPage("dashboard")}catch(err){toast("ডেটা লোড হয়নি: "+err.code);console.error(err)}});
-$("year").textContent=new Date().getFullYear();
