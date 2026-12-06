@@ -154,7 +154,7 @@ const PAGES = {
       card('আমার সাম্প্রতিক জমা', table(depHead, depRows(mine)));
   }],
   profile: ['আমার প্রোফাইল', () => {
-    const head = `<div class="center">${avatar(true)}<h2>${esc(myName())}</h2><p>${esc(isAdmin ? D.prof.role || 'অ্যাডমিন' : 'সদস্য')}<br>${esc(user.email)}</p></div>`;
+    const head = `<div class="center">${avatar(true)}<h2>${esc(myName())}</h2>${isAdmin && D.prof.role ? `<p>${esc(D.prof.role)}</p>` : ''}</div>`;
     if (isAdmin) return card('', head + form('fpr', `<label>ছবি<input type="file" name="file" accept="image/*"></label>` + inp('name', 'নাম', 'text', `required value="${esc(D.prof.name)}"`) + inp('role', 'পদবী', 'text', `value="${esc(D.prof.role)}"`) + inp('phone', 'মোবাইল', 'tel', `value="${esc(D.prof.phone)}"`) + inp('address', 'ঠিকানা', 'text', `value="${esc(D.prof.address)}"`), 'প্রোফাইল সংরক্ষণ'));
     if (!me) return card('', head + 'কোনো সদস্য রেকর্ড যুক্ত নেই।');
     return card('', head) + dueBoxes(me) + card('সদস্য তথ্য', info(me));
@@ -304,8 +304,8 @@ function bindForms() {
 function render() {
   const keys = Object.keys(PAGES).filter(k => isAdmin || !ADMIN_ONLY.includes(k));
   if (!keys.includes(page)) page = 'home';
-  $('root').innerHTML = `<header><button class="light" id="menu" aria-label="মেনু">☰</button><img src="logo.png" alt=""><b>${NAME}</b><button class="light" data-page="profile" aria-label="প্রোফাইল" style="padding:0;background:none">${avatar()}</button><button class="light" id="out">লগআউট</button></header>
-    <aside id="side"><div class="me">${avatar()}<b>${esc(myName())}</b></div>${keys.map(k => `<button data-page="${k}" class="${k === page ? 'on' : ''}">${PAGES[k][0]}</button>`).join('')}</aside>
+  $('root').innerHTML = `<header><button class="light" id="menu" aria-label="মেনু">☰</button><img src="logo.png" alt=""><b><small>${NAME}</small>${esc(myName())}</b><button class="light" data-page="profile" aria-label="প্রোফাইল" style="padding:0;background:none">${avatar()}</button></header>
+    <aside id="side"><div class="me">${avatar()}<b>${esc(myName())}</b></div>${keys.map(k => `<button data-page="${k}" class="${k === page ? 'on' : ''}">${PAGES[k][0]}</button>`).join('')}<button id="out" class="logout">লগআউট</button></aside>
     <main id="main"><h1>${PAGES[page][0]}</h1>${PAGES[page][1]()}</main>`;
   $('menu').onclick = e => { e.stopPropagation(); $('side').classList.toggle('open'); };
   $('main').onclick = () => $('side').classList.remove('open');
@@ -315,7 +315,14 @@ function render() {
   if (['home', 'account', 'profile'].includes(page)) popup(); else document.querySelector('.modal')?.remove();
 }
 function loginScreen() {
-  $('root').innerHTML = `<div class="login"><div class="card"><img src="logo.png" alt="লোগো"><h1>${NAME}</h1><form id="lf">${inp('email', 'ইমেইল', 'email')}${inp('password', 'পাসওয়ার্ড', 'password')}<button>লগইন করুন</button></form><p><button class="light" id="forgot">পাসওয়ার্ড ভুলে গেছেন?</button></p></div></div>`;
+  $('root').innerHTML = `<div class="login">
+    <div class="top"><span class="ring"><img src="icon-192.png" onerror="this.onerror=null;this.src='logo.png'" alt="লোগো"></span><h1>${NAME}</h1><p>সঞ্চয় ও হিসাব ব্যবস্থাপনা</p></div>
+    <div class="sheet"><h2>স্বাগতম</h2><p class="sub">আপনার অ্যাকাউন্টে লগইন করুন</p>
+      <form id="lf">${inp('email', 'ইমেইল', 'email', 'required autocomplete="username" placeholder="আপনার ইমেইল"')}
+        <label>পাসওয়ার্ড<span class="pw"><input name="password" type="password" required autocomplete="current-password" placeholder="আপনার পাসওয়ার্ড"><button type="button" id="eye">দেখুন</button></span></label>
+        <button class="go">লগইন করুন</button></form>
+      <button class="link" id="forgot">পাসওয়ার্ড ভুলে গেছেন?</button></div></div>`;
+  $('eye').onclick = () => { const i = $('lf').password, show = i.type === 'password'; i.type = show ? 'text' : 'password'; $('eye').textContent = show ? 'লুকান' : 'দেখুন'; };
   $('lf').onsubmit = e => { e.preventDefault(); const f = new FormData(e.target); signInWithEmailAndPassword(auth, f.get('email'), f.get('password')).catch(err => toast('লগইন হয়নি: ' + err.code)); };
   $('forgot').onclick = () => { const m = $('lf').email.value; if (!m) return toast('আগে ইমেইল লিখুন'); sendPasswordResetEmail(auth, m).then(() => toast('রিসেট লিংক ইমেইলে যাবে')).catch(e => toast(e.code)); };
 }
