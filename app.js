@@ -140,12 +140,28 @@ function passbook() {
 const PAGES = {
   home: ['ড্যাশবোর্ড', () => {
     if (!isAdmin) return PAGES.account[1]();
-    const x = money(), got = sum(D.deposits.filter(d => d.type === 'monthly' && d.month === today().slice(0, 7)));
-    const due = D.members.filter(m => m.active && m.joined.slice(0, 7) <= today().slice(0, 7) && !D.deposits.some(d => d.memberId === m.id && d.month === today().slice(0, 7))).reduce((s, m) => s + rate(m, today()), 0);
-    return `<div class="hero"><small>বর্তমান তহবিল</small><strong>${tk(x.fund)}</strong></div>` + stats([['সক্রিয় সদস্য', D.members.filter(m => m.active).length.toLocaleString('bn-BD')], ['এই মাসে জমা আদায়', tk(got)], ['এই মাসে বকেয়া', tk(due)]]) +
-      passbook() +
-      card('তহবিলের অবস্থা', stats([['ব্যাংক ব্যালেন্স', tk(x.bank)], ['হাতে নগদ', tk(x.cash)], ['বিনিয়োগে আছে', tk(x.invested)], ['ঋণ বকেয়া', tk(x.loanDue)]])) +
-      card('সাম্প্রতিক জমা', table(depHead, depRows(D.deposits.slice(0, 8))));
+    const x = money(), k = today().slice(0, 7), act = D.members.filter(m => m.active);
+    const got = sum(D.deposits.filter(d => d.type === 'monthly' && d.month === k));
+    const due = act.filter(m => m.joined.slice(0, 7) <= k && !D.deposits.some(d => d.memberId === m.id && d.month === k)).reduce((s, m) => s + rate(m, k), 0);
+    const ids = D.members.map(m => m.id), now = x.fund - x.invested - x.loanDue;
+    const tile = (cls, icon, label, val, sub) => `<div class="tile ${cls}"><span class="ico">${icon}</span><div><small>${label}</small><b>${val}</b>${sub ? `<em>${sub}</em>` : ''}</div></div>`;
+    const bd = n => String(n).replace(/\d/g, d => '০১২৩৪৫৬৭৮৯'[d]);
+    const acts = [
+      ...D.deposits.map(d => ({ d: d.date, t: (d.type === 'monthly' ? 'মাসিক চাঁদা জমা' : 'এককালীন জমা') + ' · ' + mname(d.memberId), i: '＋', c: 'g' })),
+      ...D.investments.map(v => ({ d: v.date, t: 'বিনিয়োগ প্রদান · ' + v.title, i: '↗', c: 'o' })),
+      ...D.ledger.map(l => ({ d: l.date, t: (l.type === 'income' ? 'আয় · ' : 'খরচ · ') + l.title, i: l.type === 'income' ? '＋' : '−', c: l.type === 'income' ? 'g' : 'r' }))
+    ].sort((p, q) => q.d.localeCompare(p.d)).slice(0, 5);
+    const parts = [['জমা টাকা', x.dep, '#2D8CF0'], ['লভ্যাংশ', Math.max(0, x.profit), '#F29A2E'], ['বিনিয়োগ', x.invested, '#2DBF6C']];
+    const tot = sum(parts.map(p => ({ amount: p[1] })));
+    let acc = 0; const grad = tot > 0 ? parts.map(p => { const from = acc / tot * 100; acc += p[1]; return `${p[2]} ${from}% ${acc / tot * 100}%`; }).join(',') : '#e3edf0 0 100%';
+    return `<div class="tiles">${tile('t1', '👥', 'মোট সদস্য', bd(D.members.length) + ' জন', ids.length ? `(আইডি: ${esc(ids[0])}–${esc(ids[ids.length - 1])})` : '')}${tile('t2', '৳', 'মোট জমা টাকা', tk(x.dep), '')}${tile('t3', '↗', 'বিনিয়োগ পরিমাণ', tk(x.invested), '')}${tile('t4', '★', 'লভ্যাংশ (Profit)', tk(x.profit), '')}</div>
+      <div class="bal"><div class="main"><span class="pill">মোট ব্যালেন্স (Total Balance)</span><strong>${tk(x.fund)}</strong><small>(জমা টাকা + লভ্যাংশ${x.income ? ' + অন্যান্য আয়' : ''}${x.expense ? ' − খরচ' : ''} = ${bd(x.dep + x.profit + x.income - x.expense)})</small></div><div class="side"><small>বর্তমানে আছে</small><strong>${tk(now)}</strong><small>(বিনিয়োগ${x.loanDue ? ' ও ঋণ' : ''}র পর হাতে আছে)</small></div></div>
+      <div class="trio">
+        <section class="pn"><h3 class="gr">বিনিয়োগের বিবরণ</h3><div class="bd"><p><span>বিনিয়োগে দেওয়া টাকা</span><b>${tk(x.invested)}</b></p><p><span>লভ্যাংশ (Profit)</span><b>${tk(x.profit)}</b></p>${x.expense ? `<p><span>খরচ (বিয়োগ)</span><b>− ${tk(x.expense)}</b></p>` : ''}<p class="sum"><span>মোট ব্যালেন্স</span><b>${tk(x.fund)}</b></p><div class="note">বিনিয়োগ থেকে প্রাপ্ত লভ্যাংশ সমিতির মোট সম্পদের সাথে যুক্ত হয়েছে।</div></div></section>
+        <section class="pn"><h3 class="bl">সাম্প্রতিক কার্যক্রম</h3><div class="bd">${acts.length ? acts.map(a => `<p class="act"><i class="${a.c}">${a.i}</i><span>${esc(a.t)}</span><em>${bd(dmy(a.d).replace(/\//g, '-'))}</em></p>`).join('') : '<p>এখনো কোনো কার্যক্রম নেই।</p>'}<button class="light more" data-act="go" data-id="ledger">আরও দেখুন →</button></div></section>
+        <section class="pn"><h3 class="pu">সম্পদের চিত্র</h3><div class="bd pie"><div class="disc" style="background:conic-gradient(${grad})"></div><ul>${parts.map(p => `<li><i style="background:${p[2]}"></i><span>${p[0]}<br><b>${tk(p[1])}</b>${tot > 0 ? ` · ${bd((p[1] / tot * 100).toFixed(1))}%` : ''}</span></li>`).join('')}</ul></div></section>
+      </div>` + stats([['সক্রিয় সদস্য', bd(act.length)], ['এই মাসে জমা আদায়', tk(got)], ['এই মাসে বকেয়া', tk(due)], ['ব্যাংক ব্যালেন্স', tk(x.bank)]]) + passbook() +
+      '<p class="foot">নিরাপদ, স্বচ্ছ ও ডিজিটাল সমিতি ব্যবস্থাপনা</p>';
   }],
   account: ['আমার হিসাব', () => {
     if (!me) return card('', 'আপনার লগইনের সাথে কোনো সদস্য রেকর্ড যুক্ত নেই।');
@@ -225,10 +241,11 @@ const ADMIN_ONLY = ['members', 'invest', 'ledger', 'bank', 'report'];
 
 function receipt(id) {
   const d = D.deposits.find(x => x.id === id);
-  $('main').innerHTML = card(`${NAME} — মানি রসিদ`, table(['বিষয়', 'বিবরণ'], [['রসিদ নং', esc(d.receipt)], ['তারিখ', d.date], ['সদস্য', esc(mname(d.memberId))], ['ধরন/মাস', d.type === 'monthly' ? d.month : 'এককালীন'], ['জমা', tk(d.amount)], ['জরিমানা', tk(d.fine)], ['মোট', tk(d.amount + (d.fine || 0))]])) + '<button data-act="print">প্রিন্ট</button> <button class="light" data-act="back">ফিরে যান</button>';
+  $('main').innerHTML = card(`<img src="logo-mark.png" alt="" style="width:44px;height:44px;border-radius:50%;vertical-align:middle;margin-right:8px">${NAME} — মানি রসিদ`, table(['বিষয়', 'বিবরণ'], [['রসিদ নং', esc(d.receipt)], ['তারিখ', d.date], ['সদস্য', esc(mname(d.memberId))], ['ধরন/মাস', d.type === 'monthly' ? d.month : 'এককালীন'], ['জমা', tk(d.amount)], ['জরিমানা', tk(d.fine)], ['মোট', tk(d.amount + (d.fine || 0))]])) + '<button data-act="print">প্রিন্ট</button> <button class="light" data-act="back">ফিরে যান</button>';
   bindActions();
 }
 actions = {
+  go: id => { page = id; render(); scrollTo(0, 0); },
   print: () => window.print(), back: () => render(), receipt,
   member: id => { editId = id; render(); scrollTo(0, 0); },
   edit: id => {
@@ -304,7 +321,7 @@ function bindForms() {
 function render() {
   const keys = Object.keys(PAGES).filter(k => isAdmin || !ADMIN_ONLY.includes(k));
   if (!keys.includes(page)) page = 'home';
-  $('root').innerHTML = `<header><button class="light" id="menu" aria-label="মেনু">☰</button><img src="logo.png" alt=""><b><small>${NAME}</small>${esc(myName())}</b><button class="light" data-page="profile" aria-label="প্রোফাইল" style="padding:0;background:none">${avatar()}</button></header>
+  $('root').innerHTML = `<header><button class="light" id="menu" aria-label="মেনু">☰</button><img class="mark" src="logo-mark.png" alt=""><b><small>${NAME}</small>${esc(myName())}</b><button class="light" data-page="profile" aria-label="প্রোফাইল" style="padding:0;background:none">${avatar()}</button></header>
     <aside id="side"><div class="me">${avatar()}<b>${esc(myName())}</b></div>${keys.map(k => `<button data-page="${k}" class="${k === page ? 'on' : ''}">${PAGES[k][0]}</button>`).join('')}<button id="out" class="logout">লগআউট</button></aside>
     <main id="main"><h1>${PAGES[page][0]}</h1>${PAGES[page][1]()}</main>`;
   $('menu').onclick = e => { e.stopPropagation(); $('side').classList.toggle('open'); };
@@ -316,7 +333,7 @@ function render() {
 }
 function loginScreen() {
   $('root').innerHTML = `<div class="login">
-    <div class="top"><span class="ring"><img src="icon-192.png" onerror="this.onerror=null;this.src='logo.png'" alt="লোগো"></span><h1>${NAME}</h1><p>সঞ্চয় ও হিসাব ব্যবস্থাপনা</p></div>
+    <div class="top"><span class="ring"><img src="logo-mark.png" alt="লোগো"></span><h1>${NAME}</h1><p>সঞ্চয় ও হিসাব ব্যবস্থাপনা</p></div>
     <div class="sheet"><h2>স্বাগতম</h2><p class="sub">আপনার অ্যাকাউন্টে লগইন করুন</p>
       <form id="lf">${inp('email', 'ইমেইল', 'email', 'required autocomplete="username" placeholder="আপনার ইমেইল"')}
         <label>পাসওয়ার্ড<span class="pw"><input name="password" type="password" required autocomplete="current-password" placeholder="আপনার পাসওয়ার্ড"><button type="button" id="eye">দেখুন</button></span></label>
