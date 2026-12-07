@@ -31,6 +31,15 @@ async function load() {
     D.members = await all('members', where('authUid', '==', user.uid));
     if (D.members[0]) for (const n of ['deposits', 'loans']) D[n] = await all(n, where('memberId', '==', D.members[0].id));
   }
+  D.sum = null;
+  try {
+    if (isAdmin) {
+      // সদস্যরাও মোট হিসাব দেখতে পায়, তাই নামহীন সারসংক্ষেপ meta/summary-তে রাখা হয়
+      D.sum = makeSummary(true); const st = makeSummary(false);
+      const old = (await getDoc(doc(db, 'meta', 'summary'))).data();
+      if (JSON.stringify(old || {}) !== JSON.stringify(st)) await setDoc(doc(db, 'meta', 'summary'), st);
+    } else D.sum = (await getDoc(doc(db, 'meta', 'summary'))).data() || null;
+  } catch (e) { console.error(e); }
   me = D.members.find(m => m.authUid === user.uid) || null;
   D.members.sort((a, b) => a.id.localeCompare(b.id));
   for (const n of ['deposits', 'loans', 'investments', 'ledger', 'bank']) D[n].sort((a, b) => b.date.localeCompare(a.date));
@@ -137,30 +146,41 @@ function passbook() {
   const years = []; for (let y = +today().slice(0, 4) + 1; y >= Math.min(+m.joined.slice(0, 4), year); y--) years.push(y);
   return card('মাসিক জমার পাসবই', `<div class="grid">${isAdmin ? `<label>সদস্য<select id="bm">${D.members.map(x => `<option value="${esc(x.id)}" ${x.id === m.id ? 'selected' : ''}>${esc(x.id + ' · ' + x.name)}</option>`).join('')}</select></label>` : ''}<label>সাল<select id="by">${years.map(y => `<option ${y === year ? 'selected' : ''}>${y}</option>`).join('')}</select></label></div><div class="book">${cells}</div>`);
 }
-const PAGES = {
-  home: ['ড্যাশবোর্ড', () => {
-    if (!isAdmin) return PAGES.account[1]();
-    const x = money(), k = today().slice(0, 7), act = D.members.filter(m => m.active);
-    const got = sum(D.deposits.filter(d => d.type === 'monthly' && d.month === k));
-    const due = act.filter(m => m.joined.slice(0, 7) <= k && !D.deposits.some(d => d.memberId === m.id && d.month === k)).reduce((s, m) => s + rate(m, k), 0);
-    const ids = D.members.map(m => m.id), now = x.fund - x.invested - x.loanDue;
+const bd = n => String(n).replace(/\d/g, d => '০১২৩৪৫৬৭৮৯'[d]);
+function makeSummary(names) {
+  const x = money(), ids = D.members.map(m => m.id);
+  const acts = [
+    ...D.deposits.map(d => ({ d: d.date, t: (d.type === 'monthly' ? 'মাসিক চাঁদা জমা' : 'এককালীন জমা') + (names ? ' · ' + mname(d.memberId) : ''), i: '＋', c: 'g' })),
+    ...D.investments.map(v => ({ d: v.date, t: 'বিনিয়োগ প্রদান · ' + v.title, i: '↗', c: 'o' })),
+    ...D.ledger.map(l => ({ d: l.date, t: (l.type === 'income' ? 'আয় · ' : 'খরচ · ') + l.title, i: l.type === 'income' ? '＋' : '−', c: l.type === 'income' ? 'g' : 'r' }))
+  ].sort((p, q) => q.d.localeCompare(p.d)).slice(0, 5);
+  return { n: D.members.length, i0: ids[0] || '', i1: ids[ids.length - 1] || '', dep: x.dep, invested: x.invested, profit: x.profit, income: x.income, expense: x.expense, fund: x.fund, loanDue: x.loanDue, acts };
+}
+// ড্যাশবোর্ড: অ্যাডমিন ও সদস্য একই সারসংক্ষেপ থেকে দেখে
+function dash(S) {
+  const now = S.fund - S.invested - S.loanDue;
     const tile = (cls, icon, label, val, sub) => `<div class="tile ${cls}"><span class="ico">${icon}</span><div><small>${label}</small><b>${val}</b>${sub ? `<em>${sub}</em>` : ''}</div></div>`;
-    const bd = n => String(n).replace(/\d/g, d => '০১২৩৪৫৬৭৮৯'[d]);
-    const acts = [
-      ...D.deposits.map(d => ({ d: d.date, t: (d.type === 'monthly' ? 'মাসিক চাঁদা জমা' : 'এককালীন জমা') + ' · ' + mname(d.memberId), i: '＋', c: 'g' })),
-      ...D.investments.map(v => ({ d: v.date, t: 'বিনিয়োগ প্রদান · ' + v.title, i: '↗', c: 'o' })),
-      ...D.ledger.map(l => ({ d: l.date, t: (l.type === 'income' ? 'আয় · ' : 'খরচ · ') + l.title, i: l.type === 'income' ? '＋' : '−', c: l.type === 'income' ? 'g' : 'r' }))
-    ].sort((p, q) => q.d.localeCompare(p.d)).slice(0, 5);
-    const parts = [['জমা টাকা', x.dep, '#2D8CF0'], ['লভ্যাংশ', Math.max(0, x.profit), '#F29A2E'], ['বিনিয়োগ', x.invested, '#2DBF6C']];
-    const tot = sum(parts.map(p => ({ amount: p[1] })));
-    let acc = 0; const grad = tot > 0 ? parts.map(p => { const from = acc / tot * 100; acc += p[1]; return `${p[2]} ${from}% ${acc / tot * 100}%`; }).join(',') : '#e3edf0 0 100%';
-    return `<div class="tiles">${tile('t1', '👥', 'মোট সদস্য', bd(D.members.length) + ' জন', ids.length ? `(আইডি: ${esc(ids[0])}–${esc(ids[ids.length - 1])})` : '')}${tile('t2', '৳', 'মোট জমা টাকা', tk(x.dep), '')}${tile('t3', '↗', 'বিনিয়োগ পরিমাণ', tk(x.invested), '')}${tile('t4', '★', 'লভ্যাংশ (Profit)', tk(x.profit), '')}</div>
-      <div class="bal"><div class="main"><span class="pill">মোট ব্যালেন্স (Total Balance)</span><strong>${tk(x.fund)}</strong><small>(জমা টাকা + লভ্যাংশ${x.income ? ' + অন্যান্য আয়' : ''}${x.expense ? ' − খরচ' : ''} = ${bd(x.dep + x.profit + x.income - x.expense)})</small></div><div class="side"><small>বর্তমানে আছে</small><strong>${tk(now)}</strong><small>(বিনিয়োগ${x.loanDue ? ' ও ঋণ' : ''}র পর হাতে আছে)</small></div></div>
+  const acts = S.acts || [];
+  const parts = [['জমা টাকা', S.dep, '#2D8CF0'], ['লভ্যাংশ', Math.max(0, S.profit), '#F29A2E'], ['বিনিয়োগ', S.invested, '#2DBF6C']];
+  const tot = sum(parts.map(p => ({ amount: p[1] })));
+  let acc = 0; const grad = tot > 0 ? parts.map(p => { const from = acc / tot * 100; acc += p[1]; return `${p[2]} ${from}% ${acc / tot * 100}%`; }).join(',') : '#e3edf0 0 100%';
+  return `<div class="tiles">${tile('t1', '👥', 'মোট সদস্য', bd(S.n) + ' জন', S.i0 ? `(আইডি: ${esc(S.i0)}–${esc(S.i1)})` : '')}${tile('t2', '৳', 'মোট জমা টাকা', tk(S.dep), '')}${tile('t3', '↗', 'বিনিয়োগ পরিমাণ', tk(S.invested), '')}${tile('t4', '★', 'লভ্যাংশ (Profit)', tk(S.profit), '')}</div>
+      <div class="bal"><div class="main"><span class="pill">মোট ব্যালেন্স (Total Balance)</span><strong>${tk(S.fund)}</strong><small>(জমা টাকা + লভ্যাংশ${S.income ? ' + অন্যান্য আয়' : ''}${S.expense ? ' − খরচ' : ''} = ${tk(S.dep + S.profit + S.income - S.expense)})</small></div><div class="side"><small>বর্তমানে আছে</small><strong>${tk(now)}</strong><small>(${S.loanDue ? 'বিনিয়োগ ও ঋণের' : 'বিনিয়োগের'} পর হাতে আছে)</small></div></div>
       <div class="trio">
-        <section class="pn"><h3 class="gr">বিনিয়োগের বিবরণ</h3><div class="bd"><p><span>বিনিয়োগে দেওয়া টাকা</span><b>${tk(x.invested)}</b></p><p><span>লভ্যাংশ (Profit)</span><b>${tk(x.profit)}</b></p>${x.expense ? `<p><span>খরচ (বিয়োগ)</span><b>− ${tk(x.expense)}</b></p>` : ''}<p class="sum"><span>মোট ব্যালেন্স</span><b>${tk(x.fund)}</b></p><div class="note">বিনিয়োগ থেকে প্রাপ্ত লভ্যাংশ সমিতির মোট সম্পদের সাথে যুক্ত হয়েছে।</div></div></section>
+        <section class="pn"><h3 class="gr">বিনিয়োগের বিবরণ</h3><div class="bd"><p><span>বিনিয়োগে দেওয়া টাকা</span><b>${tk(S.invested)}</b></p><p><span>লভ্যাংশ (Profit)</span><b>${tk(S.profit)}</b></p>${S.expense ? `<p><span>খরচ (বিয়োগ)</span><b>− ${tk(S.expense)}</b></p>` : ''}<p class="sum"><span>মোট ব্যালেন্স</span><b>${tk(S.fund)}</b></p><div class="note">বিনিয়োগ থেকে প্রাপ্ত লভ্যাংশ সমিতির মোট সম্পদের সাথে যুক্ত হয়েছে।</div></div></section>
         <section class="pn"><h3 class="bl">সাম্প্রতিক কার্যক্রম</h3><div class="bd">${acts.length ? acts.map(a => `<p class="act"><i class="${a.c}">${a.i}</i><span>${esc(a.t)}</span><em>${bd(dmy(a.d).replace(/\//g, '-'))}</em></p>`).join('') : '<p>এখনো কোনো কার্যক্রম নেই।</p>'}<button class="light more" data-act="go" data-id="ledger">আরও দেখুন →</button></div></section>
         <section class="pn"><h3 class="pu">সম্পদের চিত্র</h3><div class="bd pie"><div class="disc" style="background:conic-gradient(${grad})"></div><ul>${parts.map(p => `<li><i style="background:${p[2]}"></i><span>${p[0]}<br><b>${tk(p[1])}</b>${tot > 0 ? ` · ${bd((p[1] / tot * 100).toFixed(1))}%` : ''}</span></li>`).join('')}</ul></div></section>
-      </div>` + stats([['সক্রিয় সদস্য', bd(act.length)], ['এই মাসে জমা আদায়', tk(got)], ['এই মাসে বকেয়া', tk(due)], ['ব্যাংক ব্যালেন্স', tk(x.bank)]]) + passbook() +
+      </div>`;
+}
+const PAGES = {
+  home: ['ড্যাশবোর্ড', () => {
+    const S = D.sum;
+    if (!S) return card('', 'ড্যাশবোর্ডের তথ্য এখনো প্রস্তুত হয়নি। অ্যাডমিন একবার অ্যাপ খুললে এটি দেখা যাবে।') + (me ? dueBoxes(me) : '');
+    if (!isAdmin) return dash(S) + (me ? dueBoxes(me) : '');
+    const k = today().slice(0, 7), act = D.members.filter(m => m.active), x = money();
+    const got = sum(D.deposits.filter(d => d.type === 'monthly' && d.month === k));
+    const due = act.filter(m => m.joined.slice(0, 7) <= k && !D.deposits.some(d => d.memberId === m.id && d.month === k)).reduce((s, m) => s + rate(m, k), 0);
+    return dash(S) + stats([['সক্রিয় সদস্য', bd(act.length)], ['এই মাসে জমা আদায়', tk(got)], ['এই মাসে বকেয়া', tk(due)], ['ব্যাংক ব্যালেন্স', tk(x.bank)]]) + passbook() +
       '<p class="foot">নিরাপদ, স্বচ্ছ ও ডিজিটাল সমিতি ব্যবস্থাপনা</p>';
   }],
   account: ['আমার হিসাব', () => {
