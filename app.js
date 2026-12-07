@@ -31,7 +31,14 @@ async function load() {
     D.members = await all('members', where('authUid', '==', user.uid));
     if (D.members[0]) for (const n of ['deposits', 'loans']) D[n] = await all(n, where('memberId', '==', D.members[0].id));
   }
-  D.sum = null;
+  D.sum = null; D.sumErr = '';
+  if (isAdmin && !window.__fixedUsers) {
+    // স্বয়ংক্রিয় মেরামত: লগইন আছে এমন প্রত্যেক সদস্যের users document নিশ্চিত করা
+    window.__fixedUsers = true;
+    for (const m of D.members.filter(x => x.authUid)) {
+      try { await setDoc(doc(db, 'users', m.authUid), { memberId: m.id }); } catch (e) { console.error(e); }
+    }
+  }
   try {
     if (isAdmin) {
       // সদস্যরাও মোট হিসাব দেখতে পায়, তাই নামহীন সারসংক্ষেপ meta/summary-তে রাখা হয়
@@ -39,7 +46,7 @@ async function load() {
       const old = (await getDoc(doc(db, 'meta', 'summary'))).data();
       if (JSON.stringify(old || {}) !== JSON.stringify(st)) await setDoc(doc(db, 'meta', 'summary'), st);
     } else D.sum = (await getDoc(doc(db, 'meta', 'summary'))).data() || null;
-  } catch (e) { console.error(e); }
+  } catch (e) { console.error(e); D.sumErr = e.code || e.message || ''; }
   me = D.members.find(m => m.authUid === user.uid) || null;
   D.members.sort((a, b) => a.id.localeCompare(b.id));
   for (const n of ['deposits', 'loans', 'investments', 'ledger', 'bank']) D[n].sort((a, b) => b.date.localeCompare(a.date));
@@ -175,7 +182,7 @@ function dash(S) {
 const PAGES = {
   home: ['ড্যাশবোর্ড', () => {
     const S = D.sum;
-    if (!S) return card('', 'ড্যাশবোর্ডের তথ্য এখনো প্রস্তুত হয়নি। অ্যাডমিন একবার অ্যাপ খুললে এটি দেখা যাবে।') + (me ? dueBoxes(me) : '');
+    if (!S) return card('', 'ড্যাশবোর্ডের তথ্য এখনো প্রস্তুত হয়নি। অ্যাডমিন একবার অ্যাপ খুললে এটি দেখা যাবে।' + (D.sumErr ? ' (কারণ: ' + esc(D.sumErr) + ')' : '')) + (me ? dueBoxes(me) : '');
     if (!isAdmin) return dash(S) + (me ? dueBoxes(me) : '');
     const k = today().slice(0, 7), act = D.members.filter(m => m.active), x = money();
     const got = sum(D.deposits.filter(d => d.type === 'monthly' && d.month === k));
