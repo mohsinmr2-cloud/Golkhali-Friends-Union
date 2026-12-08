@@ -1,7 +1,7 @@
 :root{--ink:#0B2A33;--ink2:#12414C;--teal:#0F8C82;--mint:#4FD8C8;--tint:#DDF3F0;--bg:#EEF6F8;--card:#fff;--line:#D9E8EA;--muted:#5D7A82;--text:#12313A;--bad:#C0392B;--good:#138A5B;--gold:#F2B33D;--r:14px}
 *{box-sizing:border-box}
 html{-webkit-text-size-adjust:100%}
-body{margin:0;background:var(--bg);color:var(--text);font:16px/1.6 'Hind Siliguri','Noto Sans Bengali',system-ui,sans-serif}
+body{margin:0;background:var(--bg);color:var(--text);font:16px/1.75 'Noto Sans Bengali','Hind Siliguri',system-ui,sans-serif}
 h1{font-size:24px;line-height:1.3;margin:6px 0 16px;color:var(--ink);font-weight:700}h2{font-size:17px;margin:0 0 12px;color:var(--ink);font-weight:700}
 button,input,select,textarea{font:inherit}
 button{border:0;border-radius:10px;padding:9px 16px;background:var(--teal);color:#fff;font-weight:600;cursor:pointer;transition:filter .15s,transform .05s}

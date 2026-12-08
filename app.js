@@ -233,7 +233,7 @@ const PAGES = {
       const d = D.deposits.find(x => x.memberId === m.id && x.type === 'monthly' && x.month === month);
       return [esc(m.name), tk(rate(m, month)), tk(d?.amount), d ? '<span class="ok">পরিশোধিত</span>' : '<span class="due">বকেয়া</span>'];
     });
-    return (isAdmin ? card('নতুন মাসিক জমা', form('fd', sel('memberId', 'সদস্য', memberOpts()) + inp('month', 'মাস', 'month', `required value="${month}"`) + inp('amount', 'চাঁদার অঙ্ক (বদলানো যাবে)', 'number', 'required min="1"') + inp('date', 'জমার তারিখ', 'date', `required value="${today()}"`) + inp('fine', 'জরিমানা আদায় (১০ তারিখের পরে ৫০)', 'number', 'value="0"') + methodSel(), 'জমা নিন')) + card('সাল অনুযায়ী চাঁদা', form('fy', inp('y', 'সাল', 'number', 'required min="2000" max="2100"') + inp('v', 'ওই সালের মাসিক চাঁদা', 'number', 'required min="1"'), 'ঠিক করুন') + table(['সাল', 'চাঁদা (সব সদস্য)', ''], Object.entries(D.set.rates || {}).filter(([, v]) => v != null).map(([y, v]) => [y, tk(v), `<button class="light" data-act="unrate" data-id="${esc(y)}">বাতিল</button>`]))) : '') +
+    return (isAdmin ? card('নতুন মাসিক জমা', form('fd', sel('memberId', 'সদস্য', memberOpts()) + inp('month', 'মাস', 'month', `required value="${month}"`) + inp('amount', 'চাঁদার অঙ্ক (বদলানো যাবে)', 'number', 'required min="1"') + inp('date', 'জমার তারিখ', 'date', `required value="${today()}"`) + inp('fine', 'জরিমানা আদায় (১০ তারিখের পরে ৫০)', 'number', 'value="0"') + methodSel(), 'জমা নিন')) + card('পুরোনো জমা একসাথে পূরণ', '<p>সব সক্রিয় সদস্যের নির্বাচিত মাসগুলোর চাঁদা একবারে জমা ধরা হবে (যে মাসের জমা আগে থেকে আছে সেটা বাদ যাবে)। অঙ্ক সালভিত্তিক হার অনুযায়ী বসবে এবং তারিখ ধরা হবে ওই মাসের ১০ তারিখ, তাই জরিমানা লাগবে না।</p>' + form('fbulk', inp('from', 'শুরুর মাস', 'month', 'required value="2024-03"') + inp('to', 'শেষ মাস', 'month', 'required value="2025-12"') + methodSel(), 'সবার জমা পূরণ করুন')) + card('সাল অনুযায়ী চাঁদা', form('fy', inp('y', 'সাল', 'number', 'required min="2000" max="2100"') + inp('v', 'ওই সালের মাসিক চাঁদা', 'number', 'required min="1"'), 'ঠিক করুন') + table(['সাল', 'চাঁদা (সব সদস্য)', ''], Object.entries(D.set.rates || {}).filter(([, v]) => v != null).map(([y, v]) => [y, tk(v), `<button class="light" data-act="unrate" data-id="${esc(y)}">বাতিল</button>`]))) : '') +
       card('মাসভিত্তিক অবস্থা', `<label>মাস<input type="month" id="mp" value="${month}"></label>` + table(['সদস্য', 'নির্ধারিত', 'জমা', 'অবস্থা'], rows)) +
       card('জমার তালিকা', table(depHead, depRows(D.deposits.filter(d => d.type === 'monthly' && d.month === month))));
   }],
@@ -336,6 +336,16 @@ function bindForms() {
     } finally { await deleteApp(second); }
   }, 'অ্যাকাউন্ট তৈরি হয়েছে');
   onForm('fd', f => { month = f.month; return deposit(`${f.memberId}_${f.month}`, { memberId: f.memberId, type: 'monthly', month: f.month, date: f.date, fine: +f.fine || 0, amount: +f.amount, method: f.method }); });
+  onForm('fbulk', async f => {
+    if (f.from > f.to) throw new Error('শুরুর মাস শেষ মাসের পরে হতে পারে না');
+    const jobs = [];
+    for (const m of D.members.filter(x => x.active)) for (let k = f.from < jm(m) ? jm(m) : f.from; k <= f.to; ) {
+      if (!D.deposits.some(d => d.memberId === m.id && d.type === 'monthly' && d.month === k))
+        jobs.push([`${m.id}_${k}`, { memberId: m.id, type: 'monthly', month: k, date: `${k}-10`, amount: +rate(m, k), fine: 0, method: f.method, receipt: `GFU-${k.replace('-', '')}-${m.id}` }]);
+      let [y, mo] = k.split('-').map(Number); mo++; if (mo > 12) { mo = 1; y++; } k = `${y}-${String(mo).padStart(2, '0')}`;
+    }
+    for (let i = 0; i < jobs.length; i += 400) { const b = writeBatch(db); jobs.slice(i, i + 400).forEach(([id, d]) => b.set(doc(db, 'deposits', id), d)); await b.commit(); }
+  }, 'সবার পুরোনো জমা পূরণ হয়েছে');
   onForm('fo', f => deposit(null, { memberId: f.memberId, type: 'onetime', date: f.date, amount: +f.amount, fine: 0, method: f.method }));
   onForm('fy', f => setDoc(doc(db, 'meta', 'settings'), { rates: { [f.y]: +f.v } }, { merge: true }));
   onForm('fpr', async f => {
