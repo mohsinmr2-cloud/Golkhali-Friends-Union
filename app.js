@@ -88,7 +88,7 @@ const info = m => `<dl class="info">${[['পিতার নাম', m.father], 
 const fineFrom = () => D.set.fineFrom || '2026-12';
 function fineFor(m, k) {
   const last = `${k}-10`;
-  if (k < fineFrom() || m.joined > last) return 0;
+  if (k < fineFrom() || jd(m) > last) return 0;
   const d = D.deposits.find(x => x.memberId === m.id && x.type === 'monthly' && x.month === k);
   if (d) return d.date > last ? Math.max(0, FINE - (d.fine || 0)) : 0;
   return m.active && today() > last ? FINE : 0;
@@ -110,9 +110,9 @@ function popup() {
   document.querySelector('.modal')?.remove();
   if (isAdmin || !me || !me.active || popupSeen) return;
   const k = today().slice(0, 7), day = +today().slice(8), fine = fineDue(me);
-  const unpaid = k >= me.joined.slice(0, 7) && !D.deposits.some(d => d.memberId === me.id && d.type === 'monthly' && d.month === k);
+  const unpaid = k >= jm(me) && !D.deposits.some(d => d.memberId === me.id && d.type === 'monthly' && d.month === k);
   const lines = [];
-  if (unpaid && (day === 9 || day === 10) && k >= fineFrom() && me.joined <= `${k}-10`) lines.push(`এই মাসের চাঁদা ${tk(rate(me, k))} এখনো জমা হয়নি। ১০ তারিখের মধ্যে না দিলে ${tk(FINE)} জরিমানা যোগ হবে।`);
+  if (unpaid && (day === 9 || day === 10) && k >= fineFrom() && jd(me) <= `${k}-10`) lines.push(`এই মাসের চাঁদা ${tk(rate(me, k))} এখনো জমা হয়নি। ১০ তারিখের মধ্যে না দিলে ${tk(FINE)} জরিমানা যোগ হবে।`);
   if (fine) lines.push(`আপনার ${tk(fine)} জরিমানা বকেয়া আছে।`);
   if (!lines.length) return;
   document.body.insertAdjacentHTML('beforeend', `<div class="modal" role="alertdialog" aria-modal="true"><div class="card"><h2>জরিমানার নোটিশ</h2>${lines.map(l => `<p>${l}</p>`).join('')}<button>বুঝেছি</button></div></div>`);
@@ -120,8 +120,8 @@ function popup() {
 }
 // সদস্যের যোগদানের মাস থেকে বেছে নেওয়া মাস পর্যন্ত মাসিক হিসাব
 function monthlyDue(m) {
-  let due = 0; let [y, mo] = m.joined.slice(0, 7).split('-').map(Number);
-  for (let k = m.joined.slice(0, 7); k <= today().slice(0, 7); ) {
+  let due = 0; let [y, mo] = jm(m).split('-').map(Number);
+  for (let k = jm(m); k <= today().slice(0, 7); ) {
     if (m.active && !D.deposits.some(d => d.memberId === m.id && d.type === 'monthly' && d.month === k)) due += rate(m, k);
     mo === 12 ? (y++, mo = 1) : mo++; k = `${y}-${String(mo).padStart(2, '0')}`;
   }
@@ -130,6 +130,10 @@ function monthlyDue(m) {
 const del = (col, id) => isAdmin ? `<button class="light" data-act="del" data-id="${col}/${esc(id)}">মুছুন</button>` : '';
 const depRows = list => list.map(d => [d.date, esc(mname(d.memberId)), d.type === 'monthly' ? d.month : 'এককালীন', tk(d.amount), tk(d.fine), esc(d.method || '—'),
   `<button class="light" data-act="receipt" data-id="${esc(d.id)}">রসিদ</button> ${isAdmin ? `<button class="light" data-act="edit" data-id="${esc(d.id)}">অঙ্ক বদলান</button>` : ''} ${del('deposits', d.id)}`]);
+const START = '2024-03';
+const startM = () => (typeof D === 'object' && D.set?.start) || START;
+const jd = m => (m.joined || '') < startM() + '-01' ? startM() + '-01' : m.joined;
+const jm = m => jd(m).slice(0, 7);
 const METHODS = ['নগদ (ক্যাশ)', 'বিকাশ (MFS)', 'রকেট (MFS)', 'নগদ (MFS)', 'ব্যাংক'];
 const methodSel = () => sel('method', 'পেমেন্ট পদ্ধতি', METHODS.map(x => [x, x]));
 const depHead = ['তারিখ', 'সদস্য', 'মাস/ধরন', 'টাকা', 'জরিমানা', 'পদ্ধতি', ''];
@@ -152,10 +156,10 @@ function passbook() {
   const cells = MONTHS.map((name, i) => {
     const k = `${year}-${String(i + 1).padStart(2, '0')}`;
     const paid = D.deposits.some(d => d.memberId === m.id && d.type === 'monthly' && d.month === k);
-    const late = !paid && m.active && k >= m.joined.slice(0, 7) && k <= today().slice(0, 7);
+    const late = !paid && m.active && k >= jm(m) && k <= today().slice(0, 7);
     return `<div class="seal ${paid ? 'paid' : late ? 'late' : ''}"><b>${name}</b>${paid ? 'পরিশোধিত' : late ? 'বকেয়া' : '—'}</div>`;
   }).join('');
-  const years = []; for (let y = +today().slice(0, 4) + 1; y >= Math.min(+m.joined.slice(0, 4), year); y--) years.push(y);
+  const years = []; for (let y = +today().slice(0, 4) + 1; y >= Math.min(+jm(m).slice(0, 4), year); y--) years.push(y);
   return card('মাসিক জমার পাসবই', `<div class="grid">${isAdmin ? `<label>সদস্য<select id="bm">${D.members.map(x => `<option value="${esc(x.id)}" ${x.id === m.id ? 'selected' : ''}>${esc(x.id + ' · ' + x.name)}</option>`).join('')}</select></label>` : ''}<label>সাল<select id="by">${years.map(y => `<option ${y === year ? 'selected' : ''}>${y}</option>`).join('')}</select></label></div><div class="book">${cells}</div>`);
 }
 const bd = n => String(n).replace(/\d/g, d => '০১২৩৪৫৬৭৮৯'[d]);
@@ -192,7 +196,7 @@ const PAGES = {
     if (!isAdmin) return dash(S) + (me ? dueBoxes(me) : '');
     const k = today().slice(0, 7), act = D.members.filter(m => m.active), x = money();
     const got = sum(D.deposits.filter(d => d.type === 'monthly' && d.month === k));
-    const due = act.filter(m => m.joined.slice(0, 7) <= k && !D.deposits.some(d => d.memberId === m.id && d.month === k)).reduce((s, m) => s + rate(m, k), 0);
+    const due = act.filter(m => jm(m) <= k && !D.deposits.some(d => d.memberId === m.id && d.month === k)).reduce((s, m) => s + rate(m, k), 0);
     return dash(S) + stats([['সক্রিয় সদস্য', bd(act.length)], ['এই মাসে জমা আদায়', tk(got)], ['এই মাসে বকেয়া', tk(due)], ['ব্যাংক ব্যালেন্স', tk(x.bank)]]) + passbook() +
       '<p class="foot">নিরাপদ, স্বচ্ছ ও ডিজিটাল সমিতি ব্যবস্থাপনা</p>';
   }],
@@ -225,7 +229,7 @@ const PAGES = {
       card('সদস্যের লগইন তৈরি', form('fa', sel('id', 'সদস্য', D.members.filter(x => !x.authUid).map(x => [x.id, `${x.id} · ${x.name}`])) + inp('email', 'ইমেইল', 'email') + inp('password', 'অস্থায়ী পাসওয়ার্ড', 'password', 'required minlength="6"'), 'অ্যাকাউন্ট তৈরি'));
   }],
   monthly: ['মাসিক জমা', () => {
-    const rows = D.members.filter(m => m.joined.slice(0, 7) <= month && (isAdmin ? true : m.id === me?.id)).map(m => {
+    const rows = D.members.filter(m => jm(m) <= month && (isAdmin ? true : m.id === me?.id)).map(m => {
       const d = D.deposits.find(x => x.memberId === m.id && x.type === 'monthly' && x.month === month);
       return [esc(m.name), tk(rate(m, month)), tk(d?.amount), d ? '<span class="ok">পরিশোধিত</span>' : '<span class="due">বকেয়া</span>'];
     });
@@ -256,14 +260,14 @@ const PAGES = {
     card('', table(['তারিখ', 'ধরন', 'বিবরণ', 'টাকা', ''], D.bank.map(l => [l.date, l.type === 'in' ? 'জমা' : 'তোলা', esc(l.title), tk(l.amount), del('bank', l.id)])))],
   receipts: ['রসিদ', () => card('', table(depHead, depRows(D.deposits)))],
   report: ['রিপোর্ট', () => {
-    const years = [...new Set([today().slice(0, 4), ...[...D.deposits, ...D.ledger, ...D.investments].map(r => r.date.slice(0, 4)), ...D.deposits.filter(d => d.month).map(d => d.month.slice(0, 4)), ...D.members.map(m => m.joined.slice(0, 4))])].sort().reverse();
+    const years = [...new Set([today().slice(0, 4), ...[...D.deposits, ...D.ledger, ...D.investments].map(r => r.date.slice(0, 4)), ...D.deposits.filter(d => d.month).map(d => d.month.slice(0, 4)), ...D.members.map(m => jm(m).slice(0, 4))])].sort().reverse();
     const pick = `<label>সাল<select id="ry"><option value="all">সব বছর</option>${years.map(y => `<option ${y === reportYear ? 'selected' : ''}>${y}</option>`).join('')}</select></label><button data-act="print">প্রিন্ট</button><p></p>`;
     if (reportYear !== 'all') {
       const Y = reportYear, inY = r => r.date.startsWith(Y);
       // জমার তারিখ যে সালেরই হোক, মাসিক চাঁদা ধরা হয় যে সালের চাঁদা সেই সালে
       const dep = D.deposits.filter(d => (d.month || d.date).startsWith(Y));
       const income = sum(D.ledger.filter(r => inY(r) && r.type === 'income')), expense = sum(D.ledger.filter(r => inY(r) && r.type === 'expense'));
-      const due = m => { let t = 0; for (let i = 1; i <= 12; i++) { const k = `${Y}-${String(i).padStart(2, '0')}`; if (m.active && k >= m.joined.slice(0, 7) && k <= today().slice(0, 7) && !dep.some(d => d.memberId === m.id && d.month === k)) t += rate(m, k); } return t; };
+      const due = m => { let t = 0; for (let i = 1; i <= 12; i++) { const k = `${Y}-${String(i).padStart(2, '0')}`; if (m.active && k >= jm(m) && k <= today().slice(0, 7) && !dep.some(d => d.memberId === m.id && d.month === k)) t += rate(m, k); } return t; };
       return pick + card(`${Y} সালের হিসাব`, table(['খাত', 'টাকা'], [['মাসিক জমা', tk(sum(dep.filter(d => d.type === 'monthly')))], ['এককালীন জমা', tk(sum(dep.filter(d => d.type === 'onetime')))], ['জরিমানা', tk(sum(dep, 'fine'))], ['অন্যান্য আয়', tk(income)], ['খরচ', tk(expense)], ['ওই সালে বিনিয়োগ', tk(sum(D.investments.filter(inY)))]])) +
         card('সদস্যভিত্তিক হিসাব', table(['সদস্য', 'জমা', 'চাঁদা বকেয়া', 'জরিমানা বকেয়া'], D.members.map(m => [esc(m.name), tk(sum(dep.filter(d => d.memberId === m.id))), tk(due(m)), tk(fineDue(m, Y))])));
     }
@@ -339,7 +343,7 @@ function bindForms() {
     if (f.file?.size) data.photo = await shrink(f.file);
     await setDoc(doc(db, 'profiles', user.uid), data, { merge: true });
   });
-  const fd = $('fd'); if (fd) { const set = () => { const m = D.members.find(x => x.id === fd.memberId.value); if (!m) return; const k = fd.month.value || month; fd.amount.value = rate(m, k); fd.fine.value = k >= fineFrom() && m.joined <= `${k}-10` && fd.date.value > `${k}-10` ? FINE : 0; }; fd.memberId.onchange = fd.month.onchange = fd.date.onchange = set; set(); }
+  const fd = $('fd'); if (fd) { const set = () => { const m = D.members.find(x => x.id === fd.memberId.value); if (!m) return; const k = fd.month.value || month; fd.amount.value = rate(m, k); fd.fine.value = k >= fineFrom() && jd(m) <= `${k}-10` && fd.date.value > `${k}-10` ? FINE : 0; }; fd.memberId.onchange = fd.month.onchange = fd.date.onchange = set; set(); }
   const ry = $('ry'); if (ry) ry.onchange = () => { reportYear = ry.value; render(); };
   onForm('fi', f => add('investments', { title: f.title, amount: +f.amount, date: f.date }));
   onForm('fpm', async f => { const v = D.investments.find(i => i.id === f.id); await updateDoc(doc(db, 'investments', f.id), { plog: [...(v.plog || []), { date: f.date, amount: +f.amount }] }); });
