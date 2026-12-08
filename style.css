@@ -100,3 +100,6 @@ td button{padding:5px 10px;font-size:13px;margin:1px}
 .login .link{display:block;margin:14px auto 0;background:none;color:var(--mint);text-decoration:underline;font-weight:500}
 @media(prefers-reduced-motion:reduce){.spin{animation:none}aside{transition:none}button{transition:none}}
 @media print{header,aside,button,form,#toast,.modal{display:none!important}body{background:#fff}main{margin:0!important;padding:0!important}.card{box-shadow:none}}
+
+.backrow{margin:18px 0 28px}.backrow button{padding:11px 22px;border:1px solid var(--line)}
+@media print{.backrow{display:none}}

@@ -57,12 +57,13 @@ function money() {
   const dep = sum(D.deposits) + sum(D.deposits, 'fine');
   const income = sum(D.ledger.filter(x => x.type === 'income')), expense = sum(D.ledger.filter(x => x.type === 'expense'));
   const back = D.investments.filter(x => x.returned != null);
-  const profit = sum(back, 'returned') - sum(back);
+  const plogs = D.investments.flatMap(i => (i.plog || []).map((p, k) => ({ ...p, inv: i.id, k, title: i.title })));
+  const profit = sum(back, 'returned') - sum(back) + sum(plogs);
   const invested = sum(D.investments.filter(x => x.returned == null));
   const loanDue = sum(D.loans) - sum(D.loans, 'paid');
   const fund = dep + income + profit - expense;
   const bank = sum(D.bank.filter(x => x.type === 'in')) - sum(D.bank.filter(x => x.type === 'out'));
-  return { dep, income, expense, profit, invested, loanDue, fund, bank, cash: fund - invested - loanDue - bank };
+  return { plogs, dep, income, expense, profit, invested, loanDue, fund, bank, cash: fund - invested - loanDue - bank };
 }
 // সাল অনুযায়ী চাঁদা ঠিক করা থাকলে সেটি, না থাকলে সদস্যের বর্তমান চাঁদা
 const rate = (m, k) => D.set.rates?.[k.slice(0, 4)] ?? m.monthly;
@@ -76,7 +77,9 @@ function shrink(file) { // ছবি ছোট করে ৩২০×৩২০ �
     img.onerror = () => no(new Error('ছবিটি খোলা যায়নি')); img.src = url;
   });
 }
-let reportYear = today().slice(0, 4), editId = '', popupSeen = false;
+let reportYear = today().slice(0, 4), editId = '', memForm = false, popupSeen = false, hist = [];
+function goPage(p) { if (p !== page) { hist.push(page); if (hist.length > 30) hist.shift(); } page = p; memForm = false; editId = ''; render(); scrollTo(0, 0); }
+function goBack() { if (page === 'members' && memForm) { memForm = false; editId = ''; render(); } else { page = hist.pop() || 'home'; render(); } scrollTo(0, 0); }
 const FINE = 50;
 const photo = (src, name, big) => src?.startsWith('data:image/') ? `<img class="avatar ${big ? 'big' : ''}" src="${esc(src)}" alt="">` : `<span class="avatar ${big ? 'big' : ''}">${esc([...(name || '?')][0])}</span>`;
 const dmy = v => v ? v.split('-').reverse().join('/') : '—';
@@ -159,6 +162,7 @@ function makeSummary(names) {
   const acts = [
     ...D.deposits.map(d => ({ d: d.date, t: (d.type === 'monthly' ? 'মাসিক চাঁদা জমা' : 'এককালীন জমা') + (names ? ' · ' + mname(d.memberId) : ''), i: '＋', c: 'g' })),
     ...D.investments.map(v => ({ d: v.date, t: 'বিনিয়োগ প্রদান · ' + v.title, i: '↗', c: 'o' })),
+    ...D.investments.flatMap(v => (v.plog || []).map(p => ({ d: p.date, t: 'বিনিয়োগের মুনাফা · ' + v.title, i: '＋', c: 'g' }))),
     ...D.ledger.map(l => ({ d: l.date, t: (l.type === 'income' ? 'আয় · ' : 'খরচ · ') + l.title, i: l.type === 'income' ? '＋' : '−', c: l.type === 'income' ? 'g' : 'r' }))
   ].sort((p, q) => q.d.localeCompare(p.d)).slice(0, 5);
   return { n: D.members.length, i0: ids[0] || '', i1: ids[ids.length - 1] || '', dep: x.dep, invested: x.invested, profit: x.profit, income: x.income, expense: x.expense, fund: x.fund, loanDue: x.loanDue, acts };
@@ -205,14 +209,18 @@ const PAGES = {
   members: ['সদস্য', () => {
     const m = D.members.find(x => x.id === editId) || {};
     const text = (k, l, type = 'text') => inp(k, l, type, `value="${esc(m[k])}"`);
-    return card(m.id ? `সদস্য সম্পাদনা: ${esc(m.name)}` : 'নতুন সদস্য', form('fm',
+    const back = '<p><button class="light" data-act="lista">← সদস্য তালিকায় ফিরুন</button></p>';
+    if (memForm) {
+      return back + card(m.id ? `সদস্য সম্পাদনা: ${esc(m.name)}` : 'নতুন সদস্য', form('fm',
         inp('id', 'সদস্য আইডি (যেমন 2401)', 'text', `required pattern="[A-Za-z0-9\\-]+" value="${esc(m.id)}" ${m.id ? 'readonly' : ''}`) + inp('name', 'নাম', 'text', `required value="${esc(m.name)}"`) +
         `<label>ছবি<input type="file" name="file" accept="image/*"></label>` + text('father', 'পিতার নাম') + text('nominee', 'নমিনি') + text('phone', 'মোবাইল', 'tel') + text('nid', 'এনআইডি') + text('dob', 'জন্ম তারিখ', 'date') + text('address', 'বর্তমান ঠিকানা') + text('permanent', 'স্থায়ী ঠিকানা') +
         inp('monthly', 'মাসিক জমা', 'number', `required value="${m.monthly || 1000}"`) + inp('joined', 'যোগদানের তারিখ', 'date', `required value="${m.joined || today()}"`) +
-        sel('active', 'অবস্থা', m.active === false ? [['0', 'নিষ্ক্রিয়'], ['1', 'সক্রিয়']] : [['1', 'সক্রিয়'], ['0', 'নিষ্ক্রিয়']]), 'সংরক্ষণ') + (m.id ? '<p><button class="light" data-act="member" data-id="">নতুন সদস্য ফর্ম</button></p>' : '')) +
-      (m.id ? dueBoxes(m) + card('প্রোফাইল', `<div class="center">${photo(m.photo, m.name, true)}</div>` + info(m)) : '') +
-      card('সদস্যের লগইন তৈরি', form('fa', sel('id', 'সদস্য', D.members.filter(x => !x.authUid).map(x => [x.id, `${x.id} · ${x.name}`])) + inp('email', 'ইমেইল', 'email') + inp('password', 'অস্থায়ী পাসওয়ার্ড', 'password', 'required minlength="6"'), 'অ্যাকাউন্ট তৈরি')) +
-      card('সদস্য তালিকা', table(['আইডি', 'নাম', 'মোট জমা', 'মোট বকেয়া', 'অবস্থা', 'লগইন', ''], D.members.map(x => [esc(x.id), esc(x.name), tk(paidTotal(x)), tk(monthlyDue(x) + fineDue(x)), x.active ? 'সক্রিয়' : 'নিষ্ক্রিয়', x.authUid ? 'আছে' : 'নেই', `<button class="light" data-act="member" data-id="${esc(x.id)}">দেখুন / সম্পাদনা</button>`])));
+        sel('active', 'অবস্থা', m.active === false ? [['0', 'নিষ্ক্রিয়'], ['1', 'সক্রিয়']] : [['1', 'সক্রিয়'], ['0', 'নিষ্ক্রিয়']]), 'সংরক্ষণ') + '') +
+      (m.id ? dueBoxes(m) + card('প্রোফাইল', `<div class="center">${photo(m.photo, m.name, true)}</div>` + info(m)) : '');
+    }
+    return '<p><button data-act="newm">＋ নতুন সদস্য যোগ করুন</button></p>' +
+      card('সদস্য তালিকা', table(['আইডি', 'নাম', 'মোট জমা', 'মোট বকেয়া', 'অবস্থা', 'লগইন', ''], D.members.map(x => [esc(x.id), esc(x.name), tk(paidTotal(x)), tk(monthlyDue(x) + fineDue(x)), x.active ? 'সক্রিয়' : 'নিষ্ক্রিয়', x.authUid ? 'আছে' : 'নেই', `<button class="light" data-act="member" data-id="${esc(x.id)}">দেখুন / সম্পাদনা</button>`]))) +
+      card('সদস্যের লগইন তৈরি', form('fa', sel('id', 'সদস্য', D.members.filter(x => !x.authUid).map(x => [x.id, `${x.id} · ${x.name}`])) + inp('email', 'ইমেইল', 'email') + inp('password', 'অস্থায়ী পাসওয়ার্ড', 'password', 'required minlength="6"'), 'অ্যাকাউন্ট তৈরি'));
   }],
   monthly: ['মাসিক জমা', () => {
     const rows = D.members.filter(m => m.joined.slice(0, 7) <= month && (isAdmin ? true : m.id === me?.id)).map(m => {
@@ -230,10 +238,12 @@ const PAGES = {
         card('সদস্যভিত্তিক', table(['সদস্য', 'জমা', 'বাকি'], D.members.map(m => { const p = sum(list.filter(d => d.memberId === m.id)); return [esc(m.name), tk(p), tk(Math.max(0, target - p))]; }))) : '') +
       card('রেকর্ড', table(depHead, depRows(list)));
   }],
-  invest: ['বিনিয়োগ', () => stats([['চলমান বিনিয়োগ', tk(money().invested)], ['ফেরত থেকে লাভ', tk(money().profit)]]) +
+  invest: ['বিনিয়োগ', () => stats([['চলমান বিনিয়োগ', tk(money().invested)], ['মোট প্রাপ্ত মুনাফা', tk(money().profit)]]) +
     card('নতুন বিনিয়োগ', form('fi', inp('title', 'প্রকল্প/খাত') + inp('amount', 'টাকা', 'number', 'required min="1"') + inp('date', 'তারিখ', 'date', `required value="${today()}"`), 'যোগ করুন')) +
     card('বিনিয়োগ তালিকা', table(['তারিখ', 'খাত', 'টাকা', 'ফেরত', ''], D.investments.map(i => [i.date, esc(i.title), tk(i.amount), i.returned != null ? tk(i.returned) : 'চলমান', del('investments', i.id)]))) +
-    (D.investments.some(i => i.returned == null) ? card('বিনিয়োগ ফেরত', form('fr', sel('id', 'বিনিয়োগ', D.investments.filter(i => i.returned == null).map(i => [i.id, `${i.title} (${i.amount})`])) + inp('returned', 'মোট ফেরত (আসল+লাভ)', 'number'), 'ফেরত লিখুন')) : '')],
+    (D.investments.length ? card('বিনিয়োগ থেকে প্রাপ্ত মুনাফা যোগ', form('fp', sel('id', 'কোন বিনিয়োগ থেকে', D.investments.map(i => [i.id, `${i.title} (${i.amount})`])) + inp('amount', 'প্রাপ্ত মুনাফা (টাকা)', 'number', 'required min="1"') + inp('date', 'প্রাপ্তির তারিখ', 'date', `required value="${today()}"`), 'মুনাফা যোগ করুন')) : '') +
+    card('মুনাফা প্রাপ্তির তালিকা', table(['তারিখ', 'খাত', 'মুনাফা', ''], money().plogs.sort((a, b) => b.date.localeCompare(a.date)).map(p => [p.date, esc(p.title), tk(p.amount), isAdmin ? `<button class="light" data-act="delp" data-id="${esc(p.inv)}|${p.k}">মুছুন</button>` : '']))) +
+    (D.investments.some(i => i.returned == null) ? card('বিনিয়োগ ফেরত', form('fr', sel('id', 'বিনিয়োগ', D.investments.filter(i => i.returned == null).map(i => [i.id, `${i.title} (${i.amount})`])) + inp('returned', 'মোট ফেরত (আসল+লাভ; আলাদা মুনাফা যোগ করে থাকলে শুধু আসল)', 'number'), 'ফেরত লিখুন')) : '')],
   loans: ['ঋণ', () => (isAdmin ? card('ঋণ বিতরণ', form('fl', sel('memberId', 'সদস্য', memberOpts()) + inp('amount', 'টাকা', 'number', 'required min="1"') + inp('date', 'তারিখ', 'date', `required value="${today()}"`), 'ঋণ দিন')) +
       (D.loans.some(l => l.paid < l.amount) ? card('কিস্তি আদায়', form('fp', sel('id', 'ঋণ', D.loans.filter(l => l.paid < l.amount).map(l => [l.id, `${mname(l.memberId)} · বাকি ${l.amount - l.paid}`])) + inp('pay', 'টাকা', 'number', 'required min="1"'), 'আদায় লিখুন')) : '') : '') +
     card('ঋণের তালিকা', table(['তারিখ', 'সদস্য', 'ঋণ', 'আদায়', 'বাকি', ''], D.loans.map(l => [l.date, esc(mname(l.memberId)), tk(l.amount), tk(l.paid), tk(l.amount - l.paid), del('loans', l.id)])))],
@@ -272,15 +282,21 @@ function receipt(id) {
   bindActions();
 }
 actions = {
-  go: id => { page = id; render(); scrollTo(0, 0); },
+  go: id => goPage(id),
   print: () => window.print(), back: () => render(), receipt,
-  member: id => { editId = id; render(); scrollTo(0, 0); },
+  member: id => { editId = id; memForm = true; render(); scrollTo(0, 0); },
   edit: id => {
     const d = D.deposits.find(x => x.id === id);
     $('main').innerHTML = card(`${esc(mname(d.memberId))} · ${d.type === 'monthly' ? d.month : 'এককালীন'}`, form('fe', inp('amount', 'নতুন অঙ্ক', 'number', `required min="1" value="${d.amount}"`) + inp('fine', 'জরিমানা', 'number', `required value="${d.fine || 0}"`), 'সংরক্ষণ')) + '<button class="light" data-act="back">ফিরে যান</button>';
     bindActions(); onForm('fe', f => updateDoc(doc(db, 'deposits', id), { amount: +f.amount, fine: +f.fine }));
   },
   unrate: async y => { try { await setDoc(doc(db, 'meta', 'settings'), { rates: { [y]: null } }, { merge: true }); await load(); render(); } catch (e) { toast(e.code); } },
+  delp: async (id, b) => {
+    if (b.dataset.sure !== '1') { b.dataset.sure = '1'; b.textContent = 'নিশ্চিত?'; return; }
+    try { const [iid, k] = id.split('|'); const v = D.investments.find(i => i.id === iid); await updateDoc(doc(db, 'investments', iid), { plog: (v.plog || []).filter((_, n) => n !== +k) }); await load(); render(); toast('মোছা হয়েছে'); } catch (e) { toast(e.code); }
+  },
+  newm: () => { editId = ''; memForm = true; render(); scrollTo(0, 0); },
+  lista: () => { editId = ''; memForm = false; render(); scrollTo(0, 0); },
   del: async (path, b) => {
     if (b.dataset.sure !== '1') { b.dataset.sure = '1'; b.textContent = 'নিশ্চিত?'; return; }
     try { await deleteDoc(doc(db, path)); await load(); render(); toast('মোছা হয়েছে'); } catch (e) { toast(e.code); }
@@ -302,7 +318,7 @@ function bindForms() {
     for (const k of ['name', 'father', 'nominee', 'phone', 'nid', 'dob', 'address', 'permanent', 'joined']) data[k] = f[k];
     if (f.file?.size) data.photo = await shrink(f.file);
     await setDoc(doc(db, 'members', f.id), data, { merge: true });
-    editId = f.id;
+    editId = ''; memForm = false;
   });
   onForm('fa', async f => {
     const second = initializeApp(firebaseConfig, 'm' + Date.now());
@@ -324,6 +340,7 @@ function bindForms() {
   const fd = $('fd'); if (fd) { const set = () => { const m = D.members.find(x => x.id === fd.memberId.value); if (!m) return; const k = fd.month.value || month; fd.amount.value = rate(m, k); fd.fine.value = k >= fineFrom() && m.joined <= `${k}-10` && fd.date.value > `${k}-10` ? FINE : 0; }; fd.memberId.onchange = fd.month.onchange = fd.date.onchange = set; set(); }
   const ry = $('ry'); if (ry) ry.onchange = () => { reportYear = ry.value; render(); };
   onForm('fi', f => add('investments', { title: f.title, amount: +f.amount, date: f.date }));
+  onForm('fp', async f => { const v = D.investments.find(i => i.id === f.id); await updateDoc(doc(db, 'investments', f.id), { plog: [...(v.plog || []), { date: f.date, amount: +f.amount }] }); });
   onForm('fr', f => updateDoc(doc(db, 'investments', f.id), { returned: +f.returned }));
   onForm('fl', f => add('loans', { memberId: f.memberId, amount: +f.amount, date: f.date, paid: 0 }));
   onForm('fp', f => runTransaction(db, async t => {
@@ -350,11 +367,12 @@ function render() {
   if (!keys.includes(page)) page = 'home';
   $('root').innerHTML = `<header><button class="light" id="menu" aria-label="মেনু">☰</button><img class="mark" src="logo-mark.png" alt=""><b><small>${NAME}</small>${esc(myName())}</b><button class="light" data-page="profile" aria-label="প্রোফাইল" style="padding:0;background:none">${avatar()}</button></header>
     <aside id="side"><div class="me">${avatar()}<b>${esc(myName())}</b></div>${keys.map(k => `<button data-page="${k}" class="${k === page ? 'on' : ''}">${PAGES[k][0]}</button>`).join('')}<button id="out" class="logout">লগআউট</button></aside>
-    <main id="main"><h1>${PAGES[page][0]}</h1>${PAGES[page][1]()}</main>`;
+    <main id="main"><h1>${PAGES[page][0]}</h1>${PAGES[page][1]()}${page === 'home' ? '' : '<p class="backrow"><button class="light" id="backb">← পেছনে যান</button></p>'}</main>`;
   $('menu').onclick = e => { e.stopPropagation(); $('side').classList.toggle('open'); };
   $('main').onclick = () => $('side').classList.remove('open');
   $('out').onclick = () => signOut(auth);
-  document.querySelectorAll('[data-page]').forEach(b => b.onclick = () => { page = b.dataset.page; render(); scrollTo(0, 0); });
+  document.querySelectorAll('[data-page]').forEach(b => b.onclick = () => goPage(b.dataset.page));
+  if ($('backb')) $('backb').onclick = goBack;
   bindActions(); bindForms();
   if (['home', 'account', 'profile'].includes(page)) popup(); else document.querySelector('.modal')?.remove();
 }
@@ -371,7 +389,7 @@ function loginScreen() {
   $('forgot').onclick = () => { const m = $('lf').email.value; if (!m) return toast('আগে ইমেইল লিখুন'); sendPasswordResetEmail(auth, m).then(() => toast('রিসেট লিংক ইমেইলে যাবে')).catch(e => toast(e.code)); };
 }
 onAuthStateChanged(auth, async u => {
-  user = u; page = 'home'; popupSeen = false; editId = ''; document.querySelector('.modal')?.remove();
+  user = u; page = 'home'; hist = []; popupSeen = false; editId = ''; memForm = false; document.querySelector('.modal')?.remove();
   if (!u) return loginScreen();
   try { isAdmin = (await getDoc(doc(db, 'admins', u.uid))).exists(); await load(); render(); }
   catch (e) { console.error(e); loginScreen(); toast('তথ্য আনা যায়নি: ' + e.code + ' (Rules যাচাই করুন)'); }
