@@ -241,7 +241,7 @@ const PAGES = {
   invest: ['বিনিয়োগ', () => stats([['চলমান বিনিয়োগ', tk(money().invested)], ['মোট প্রাপ্ত মুনাফা', tk(money().profit)]]) +
     card('নতুন বিনিয়োগ', form('fi', inp('title', 'প্রকল্প/খাত') + inp('amount', 'টাকা', 'number', 'required min="1"') + inp('date', 'তারিখ', 'date', `required value="${today()}"`), 'যোগ করুন')) +
     card('বিনিয়োগ তালিকা', table(['তারিখ', 'খাত', 'টাকা', 'ফেরত', ''], D.investments.map(i => [i.date, esc(i.title), tk(i.amount), i.returned != null ? tk(i.returned) : 'চলমান', del('investments', i.id)]))) +
-    (D.investments.length ? card('বিনিয়োগ থেকে প্রাপ্ত মুনাফা যোগ', form('fp', sel('id', 'কোন বিনিয়োগ থেকে', D.investments.map(i => [i.id, `${i.title} (${i.amount})`])) + inp('amount', 'প্রাপ্ত মুনাফা (টাকা)', 'number', 'required min="1"') + inp('date', 'প্রাপ্তির তারিখ', 'date', `required value="${today()}"`), 'মুনাফা যোগ করুন')) : '') +
+    (D.investments.length ? card('বিনিয়োগ থেকে প্রাপ্ত মুনাফা যোগ', form('fpm', sel('id', 'কোন বিনিয়োগ থেকে', D.investments.map(i => [i.id, `${i.title} (${i.amount})`])) + inp('amount', 'প্রাপ্ত মুনাফা (টাকা)', 'number', 'required min="1"') + inp('date', 'প্রাপ্তির তারিখ', 'date', `required value="${today()}"`), 'মুনাফা যোগ করুন')) : '') +
     card('মুনাফা প্রাপ্তির তালিকা', table(['তারিখ', 'খাত', 'মুনাফা', ''], money().plogs.sort((a, b) => b.date.localeCompare(a.date)).map(p => [p.date, esc(p.title), tk(p.amount), isAdmin ? `<button class="light" data-act="delp" data-id="${esc(p.inv)}|${p.k}">মুছুন</button>` : '']))) +
     (D.investments.some(i => i.returned == null) ? card('বিনিয়োগ ফেরত', form('fr', sel('id', 'বিনিয়োগ', D.investments.filter(i => i.returned == null).map(i => [i.id, `${i.title} (${i.amount})`])) + inp('returned', 'মোট ফেরত (আসল+লাভ; আলাদা মুনাফা যোগ করে থাকলে শুধু আসল)', 'number'), 'ফেরত লিখুন')) : '')],
   loans: ['ঋণ', () => (isAdmin ? card('ঋণ বিতরণ', form('fl', sel('memberId', 'সদস্য', memberOpts()) + inp('amount', 'টাকা', 'number', 'required min="1"') + inp('date', 'তারিখ', 'date', `required value="${today()}"`), 'ঋণ দিন')) +
@@ -340,7 +340,7 @@ function bindForms() {
   const fd = $('fd'); if (fd) { const set = () => { const m = D.members.find(x => x.id === fd.memberId.value); if (!m) return; const k = fd.month.value || month; fd.amount.value = rate(m, k); fd.fine.value = k >= fineFrom() && m.joined <= `${k}-10` && fd.date.value > `${k}-10` ? FINE : 0; }; fd.memberId.onchange = fd.month.onchange = fd.date.onchange = set; set(); }
   const ry = $('ry'); if (ry) ry.onchange = () => { reportYear = ry.value; render(); };
   onForm('fi', f => add('investments', { title: f.title, amount: +f.amount, date: f.date }));
-  onForm('fp', async f => { const v = D.investments.find(i => i.id === f.id); await updateDoc(doc(db, 'investments', f.id), { plog: [...(v.plog || []), { date: f.date, amount: +f.amount }] }); });
+  onForm('fpm', async f => { const v = D.investments.find(i => i.id === f.id); await updateDoc(doc(db, 'investments', f.id), { plog: [...(v.plog || []), { date: f.date, amount: +f.amount }] }); });
   onForm('fr', f => updateDoc(doc(db, 'investments', f.id), { returned: +f.returned }));
   onForm('fl', f => add('loans', { memberId: f.memberId, amount: +f.amount, date: f.date, paid: 0 }));
   onForm('fp', f => runTransaction(db, async t => {
