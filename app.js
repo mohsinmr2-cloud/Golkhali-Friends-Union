@@ -132,7 +132,7 @@ const depRows = list => list.map(d => [d.date, esc(mname(d.memberId)), d.type ==
   `<button class="light" data-act="receipt" data-id="${esc(d.id)}">রসিদ</button> ${isAdmin ? `<button class="light" data-act="edit" data-id="${esc(d.id)}">অঙ্ক বদলান</button>` : ''} ${del('deposits', d.id)}`]);
 const START = '2024-03';
 const startM = () => (typeof D === 'object' && D.set?.start) || START;
-const jd = m => (m.joined || '') < startM() + '-01' ? startM() + '-01' : m.joined;
+const jd = m => m.dueFrom === 'joined' && (m.joined || '') > startM() + '-01' ? m.joined : startM() + '-01';
 const jm = m => jd(m).slice(0, 7);
 const METHODS = ['নগদ (ক্যাশ)', 'বিকাশ (MFS)', 'রকেট (MFS)', 'নগদ (MFS)', 'ব্যাংক'];
 const methodSel = () => sel('method', 'পেমেন্ট পদ্ধতি', METHODS.map(x => [x, x]));
@@ -220,7 +220,7 @@ const PAGES = {
       return back + card(m.id ? `সদস্য সম্পাদনা: ${esc(m.name)}` : 'নতুন সদস্য', form('fm',
         inp('id', 'সদস্য আইডি (যেমন 2401)', 'text', `required pattern="[A-Za-z0-9\\-]+" value="${esc(m.id)}" ${m.id ? 'readonly' : ''}`) + inp('name', 'নাম', 'text', `required value="${esc(m.name)}"`) +
         `<label>ছবি<input type="file" name="file" accept="image/*"></label>` + text('father', 'পিতার নাম') + text('nominee', 'নমিনি') + text('phone', 'মোবাইল', 'tel') + text('nid', 'এনআইডি') + text('dob', 'জন্ম তারিখ', 'date') + text('address', 'বর্তমান ঠিকানা') + text('permanent', 'স্থায়ী ঠিকানা') +
-        inp('monthly', 'মাসিক জমা', 'number', `required value="${m.monthly || 1000}"`) + inp('joined', 'যোগদানের তারিখ', 'date', `required value="${m.joined || today()}"`) +
+        inp('monthly', 'মাসিক জমা', 'number', `required value="${m.monthly || 1000}"`) + inp('joined', 'যোগদানের তারিখ', 'date', `required value="${m.joined || today()}"`) + sel('dueFrom', 'বকেয়া গণনা শুরু', m.dueFrom === 'joined' ? [['joined', 'যোগদানের তারিখ থেকে (পরে যোগ দিয়েছেন)'], ['start', '২০২৪ মার্চ থেকে (শুরু থেকেই সদস্য)']] : [['start', '২০২৪ মার্চ থেকে (শুরু থেকেই সদস্য)'], ['joined', 'যোগদানের তারিখ থেকে (পরে যোগ দিয়েছেন)']]) +
         sel('active', 'অবস্থা', m.active === false ? [['0', 'নিষ্ক্রিয়'], ['1', 'সক্রিয়']] : [['1', 'সক্রিয়'], ['0', 'নিষ্ক্রিয়']]), 'সংরক্ষণ') + '') +
       (m.id ? dueBoxes(m) + card('প্রোফাইল', `<div class="center">${photo(m.photo, m.name, true)}</div>` + info(m)) : '');
     }
@@ -320,7 +320,7 @@ function bindForms() {
   const add = (col, o) => addDoc(collection(db, col), o);
   onForm('fm', async f => {
     if (f.id !== editId && D.members.some(m => m.id === f.id)) throw new Error('এই আইডি আছে। তালিকা থেকে সম্পাদনা চাপুন');
-    const data = { monthly: +f.monthly, active: f.active === '1' };
+    const data = { monthly: +f.monthly, active: f.active === '1', dueFrom: f.dueFrom };
     for (const k of ['name', 'father', 'nominee', 'phone', 'nid', 'dob', 'address', 'permanent', 'joined']) data[k] = f[k];
     if (f.file?.size) data.photo = await shrink(f.file);
     await setDoc(doc(db, 'members', f.id), data, { merge: true });
