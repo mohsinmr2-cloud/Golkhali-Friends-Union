@@ -31,6 +31,8 @@ async function load() {
     D.members = await all('members', where('authUid', '==', user.uid));
     if (D.members[0]) for (const n of ['deposits', 'loans']) D[n] = await all(n, where('memberId', '==', D.members[0].id));
   }
+  D.logs = []; D.logErr = '';
+  if (isAdmin) { try { D.logs = (await all('logs')).sort((a, b) => b.at.localeCompare(a.at)).slice(0, 300); } catch (e) { D.logErr = e.code || ''; } }
   D.sum = null; D.sumErr = '';
   if (isAdmin && !window.__fixedUsers) {
     // স্বয়ংক্রিয় মেরামত: লগইন আছে এমন প্রত্যেক সদস্যের users document নিশ্চিত করা
@@ -77,8 +79,8 @@ function shrink(file) { // ছবি ছোট করে ৩২০×৩২০ �
     img.onerror = () => no(new Error('ছবিটি খোলা যায়নি')); img.src = url;
   });
 }
-let reportYear = today().slice(0, 4), editId = '', memForm = false, popupSeen = false, hist = [];
-function goPage(p) { if (p !== page) { hist.push(page); if (hist.length > 30) hist.shift(); } page = p; memForm = false; editId = ''; render(); scrollTo(0, 0); }
+let reportYear = today().slice(0, 4), editId = '', memForm = false, popupSeen = false, hist = [], showBulk = false;
+function goPage(p) { if (p !== page) { hist.push(page); if (hist.length > 30) hist.shift(); } page = p; memForm = false; editId = ''; showBulk = false; render(); scrollTo(0, 0); }
 function goBack() { if (page === 'members' && memForm) { memForm = false; editId = ''; render(); } else { page = hist.pop() || 'home'; render(); } scrollTo(0, 0); }
 const FINE = 50;
 const photo = (src, name, big) => src?.startsWith('data:image/') ? `<img class="avatar ${big ? 'big' : ''}" src="${esc(src)}" alt="">` : `<span class="avatar ${big ? 'big' : ''}">${esc([...(name || '?')][0])}</span>`;
@@ -134,15 +136,28 @@ const START = '2024-03';
 const startM = () => (typeof D === 'object' && D.set?.start) || START;
 const jd = m => m.dueFrom === 'joined' && (m.joined || '') > startM() + '-01' ? m.joined : startM() + '-01';
 const jm = m => jd(m).slice(0, 7);
+// শুধু এই ইমেইলের প্রধান অ্যাডমিন "পুরোনো জমা একসাথে পূরণ" দেখতে পান
+const OWNER_EMAIL = 'mohsinmr2@gmail.com';
+const isOwner = () => isAdmin && (user?.email || '').toLowerCase() === OWNER_EMAIL;
 const METHODS = ['নগদ (ক্যাশ)', 'বিকাশ (MFS)', 'রকেট (MFS)', 'নগদ (MFS)', 'ব্যাংক'];
 const methodSel = () => sel('method', 'পেমেন্ট পদ্ধতি', METHODS.map(x => [x, x]));
 const depHead = ['তারিখ', 'সদস্য', 'মাস/ধরন', 'টাকা', 'জরিমানা', 'পদ্ধতি', ''];
 
+const LOGS = { fd: 'মাসিক জমা নিয়েছেন', fo: 'এককালীন জমা নিয়েছেন', fbulk: 'পুরোনো জমা একসাথে পূরণ করেছেন', fe: 'জমার অঙ্ক বদলেছেন', fm: 'সদস্যের তথ্য সংরক্ষণ করেছেন', fa: 'সদস্যের লগইন তৈরি করেছেন', fi: 'বিনিয়োগ যোগ করেছেন', fpm: 'বিনিয়োগের মুনাফা যোগ করেছেন', fr: 'বিনিয়োগ ফেরত লিখেছেন', fl: 'ঋণ দিয়েছেন', fp: 'ঋণের কিস্তি নিয়েছেন', fg: 'আয়/খরচ যোগ করেছেন', fb: 'ব্যাংক লেনদেন যোগ করেছেন', fy: 'সালভিত্তিক হার বদলেছেন', fs: 'তথ্য/সেটিংস বদলেছেন', fc: 'কমিটি বদলেছেন' };
+const logAct = t => { if (isAdmin) addDoc(collection(db, 'logs'), { at: new Date().toISOString(), uid: user.uid, by: myName(), t }).catch(console.error); };
+function logForm(id, f) {
+  if (!LOGS[id]) return;
+  const who = f.memberId || (id === 'fm' || id === 'fa' ? f.id : '');
+  const nm = who ? ' · ' + mname(who) : '';
+  const amt = f.amount ? ' · ৳' + f.amount : '';
+  const mon = f.month ? ' · ' + f.month : '';
+  logAct(LOGS[id] + nm + mon + amt + (id === 'fbulk' ? ` · ${f.from} থেকে ${f.to}` : '') + (f.title ? ' · ' + f.title : ''));
+}
 function onForm(id, fn, msg = 'সংরক্ষণ হয়েছে') {
   const f = $(id); if (!f) return;
   f.onsubmit = async e => {
     e.preventDefault(); const b = f.querySelector('button'); b.disabled = true;
-    try { await fn(Object.fromEntries(new FormData(f))); await load(); render(); toast(msg); }
+    try { const fv = Object.fromEntries(new FormData(f)); await fn(fv); logForm(id, fv); await load(); render(); toast(msg); }
     catch (err) { console.error(err); toast('হয়নি: ' + (err.code || err.message)); b.disabled = false; }
   };
 }
@@ -233,7 +248,7 @@ const PAGES = {
       const d = D.deposits.find(x => x.memberId === m.id && x.type === 'monthly' && x.month === month);
       return [esc(m.name), tk(rate(m, month)), tk(d?.amount), d ? '<span class="ok">পরিশোধিত</span>' : '<span class="due">বকেয়া</span>'];
     });
-    return (isAdmin ? card('নতুন মাসিক জমা', form('fd', sel('memberId', 'সদস্য', memberOpts()) + inp('month', 'মাস', 'month', `required value="${month}"`) + inp('amount', 'চাঁদার অঙ্ক (বদলানো যাবে)', 'number', 'required min="1"') + inp('date', 'জমার তারিখ', 'date', `required value="${today()}"`) + inp('fine', 'জরিমানা আদায় (১০ তারিখের পরে ৫০)', 'number', 'value="0"') + methodSel(), 'জমা নিন')) + card('পুরোনো জমা একসাথে পূরণ', '<p>সব সক্রিয় সদস্যের নির্বাচিত মাসগুলোর চাঁদা একবারে জমা ধরা হবে (যে মাসের জমা আগে থেকে আছে সেটা বাদ যাবে)। অঙ্ক সালভিত্তিক হার অনুযায়ী বসবে এবং তারিখ ধরা হবে ওই মাসের ১০ তারিখ, তাই জরিমানা লাগবে না।</p>' + form('fbulk', inp('from', 'শুরুর মাস', 'month', 'required value="2024-03"') + inp('to', 'শেষ মাস', 'month', 'required value="2025-12"') + methodSel(), 'সবার জমা পূরণ করুন')) + card('সাল অনুযায়ী চাঁদা', form('fy', inp('y', 'সাল', 'number', 'required min="2000" max="2100"') + inp('v', 'ওই সালের মাসিক চাঁদা', 'number', 'required min="1"'), 'ঠিক করুন') + table(['সাল', 'চাঁদা (সব সদস্য)', ''], Object.entries(D.set.rates || {}).filter(([, v]) => v != null).map(([y, v]) => [y, tk(v), `<button class="light" data-act="unrate" data-id="${esc(y)}">বাতিল</button>`]))) : '') +
+    return (isAdmin ? card('নতুন মাসিক জমা', form('fd', sel('memberId', 'সদস্য', memberOpts()) + inp('month', 'মাস', 'month', `required value="${month}"`) + inp('amount', 'চাঁদার অঙ্ক (বদলানো যাবে)', 'number', 'required min="1"') + inp('date', 'জমার তারিখ', 'date', `required value="${today()}"`) + inp('fine', 'জরিমানা আদায় (১০ তারিখের পরে ৫০)', 'number', 'value="0"') + methodSel(), 'জমা নিন')) + (!isOwner() ? '' : showBulk ? card('⚠ পুরোনো জমা একসাথে পূরণ (সতর্কতা)', '<p><b>এই কাজে একসাথে শত শত জমা তৈরি হয় এবং মোট ব্যালেন্স বদলে যায়।</b> সব সক্রিয় সদস্যের নির্বাচিত মাসগুলোর চাঁদা জমা ধরা হবে (আগে থেকে থাকা মাস বাদ যাবে)। অঙ্ক সালভিত্তিক হার অনুযায়ী বসবে, তারিখ ধরা হবে ওই মাসের ১০ তারিখ। মোছার সহজ উপায় নেই, তাই আগে অঙ্ক ও হার ভালো করে দেখে নিন।</p>' + form('fbulk', inp('from', 'শুরুর মাস', 'month', 'required value=\"2024-03\"') + inp('to', 'শেষ মাস', 'month', 'required value=\"2025-12\"') + methodSel() + inp('confirm', 'নিশ্চিত করতে এখানে লিখুন: পূরণ করুন', 'text', 'required autocomplete=\"off\"'), 'সবার জমা পূরণ করুন') + '<p><button class=\"light\" data-act=\"bulk\">বাতিল</button></p>') : '<p><button class=\"light\" data-act=\"bulk\">⚙ উন্নত: পুরোনো জমা একসাথে পূরণ</button></p>') + card('সাল অনুযায়ী চাঁদা', form('fy', inp('y', 'সাল', 'number', 'required min="2000" max="2100"') + inp('v', 'ওই সালের মাসিক চাঁদা', 'number', 'required min="1"'), 'ঠিক করুন') + table(['সাল', 'চাঁদা (সব সদস্য)', ''], Object.entries(D.set.rates || {}).filter(([, v]) => v != null).map(([y, v]) => [y, tk(v), `<button class="light" data-act="unrate" data-id="${esc(y)}">বাতিল</button>`]))) : '') +
       card('মাসভিত্তিক অবস্থা', `<label>মাস<input type="month" id="mp" value="${month}"></label>` + table(['সদস্য', 'নির্ধারিত', 'জমা', 'অবস্থা'], rows)) +
       card('জমার তালিকা', table(depHead, depRows(D.deposits.filter(d => d.type === 'monthly' && d.month === month))));
   }],
@@ -278,9 +293,10 @@ const PAGES = {
     (isAdmin ? card('তথ্য সম্পাদনা', form('fs', ['address:ঠিকানা', 'phone:ফোন', 'account:ব্যাংক/বিকাশ তথ্য', 'onetime:এককালীন জমার পরিমাণ'].map(s => { const [k, l] = s.split(':'); return inp(k, l, k === 'onetime' ? 'number' : 'text', `value="${esc(D.set[k])}"`).replace(' required', ''); }).join(''), 'সংরক্ষণ')) : '')],
   committee: ['কমিটি', () => card('পরিচালনা কমিটি', table(['পদবী', 'নাম', 'মোবাইল'], (D.set.committee || '').split('\n').filter(Boolean).map(l => l.split(',').map(esc)))) +
     (isAdmin ? card('কমিটি সম্পাদনা', `<form id="fc"><label>প্রতি লাইনে: পদবী, নাম, মোবাইল<textarea name="committee" rows="7">${esc(D.set.committee)}</textarea></label><button>সংরক্ষণ</button></form>`) : '')],
+  logs: ['কার্যবিবরণ (কে কী করেছেন)', () => D.logErr ? card('', 'কার্যবিবরণ দেখা যাচ্ছে না। Firebase Rules-এ logs-এর নিয়মটি যোগ করে Publish করুন। (' + esc(D.logErr) + ')') : card('সাম্প্রতিক ৩০০টি কাজ', table(['সময়', 'অ্যাডমিন', 'কাজ'], D.logs.map(l => [new Date(l.at).toLocaleString('bn-BD', { dateStyle: 'medium', timeStyle: 'short' }), esc(l.by), esc(l.t)])))],
   password: ['পাসওয়ার্ড বদলান', () => card('', form('fw', inp('old', 'বর্তমান পাসওয়ার্ড', 'password') + inp('a', 'নতুন পাসওয়ার্ড', 'password', 'required minlength="6"') + inp('b', 'আবার লিখুন', 'password', 'required minlength="6"'), 'বদলান'))]
 };
-const ADMIN_ONLY = ['members', 'invest', 'ledger', 'bank', 'report'];
+const ADMIN_ONLY = ['members', 'invest', 'ledger', 'bank', 'report', 'logs'];
 
 function receipt(id) {
   const d = D.deposits.find(x => x.id === id);
@@ -299,13 +315,14 @@ actions = {
   unrate: async y => { try { await setDoc(doc(db, 'meta', 'settings'), { rates: { [y]: null } }, { merge: true }); await load(); render(); } catch (e) { toast(e.code); } },
   delp: async (id, b) => {
     if (b.dataset.sure !== '1') { b.dataset.sure = '1'; b.textContent = 'নিশ্চিত?'; return; }
-    try { const [iid, k] = id.split('|'); const v = D.investments.find(i => i.id === iid); await updateDoc(doc(db, 'investments', iid), { plog: (v.plog || []).filter((_, n) => n !== +k) }); await load(); render(); toast('মোছা হয়েছে'); } catch (e) { toast(e.code); }
+    try { const [iid, k] = id.split('|'); const v = D.investments.find(i => i.id === iid); await updateDoc(doc(db, 'investments', iid), { plog: (v.plog || []).filter((_, n) => n !== +k) }); logAct('বিনিয়োগের মুনাফা মুছেছেন · ' + v.title); await load(); render(); toast('মোছা হয়েছে'); } catch (e) { toast(e.code); }
   },
+  bulk: () => { showBulk = !showBulk; render(); },
   newm: () => { editId = ''; memForm = true; render(); scrollTo(0, 0); },
   lista: () => { editId = ''; memForm = false; render(); scrollTo(0, 0); },
   del: async (path, b) => {
     if (b.dataset.sure !== '1') { b.dataset.sure = '1'; b.textContent = 'নিশ্চিত?'; return; }
-    try { await deleteDoc(doc(db, path)); await load(); render(); toast('মোছা হয়েছে'); } catch (e) { toast(e.code); }
+    try { await deleteDoc(doc(db, path)); logAct('মুছেছেন · ' + ({ deposits: 'জমা', loans: 'ঋণ', investments: 'বিনিয়োগ', ledger: 'আয়/খরচ', bank: 'ব্যাংক এন্ট্রি', members: 'সদস্য' }[path.split('/')[0]] || path)); await load(); render(); toast('মোছা হয়েছে'); } catch (e) { toast(e.code); }
   }
 };
 function bindActions() { document.querySelectorAll('[data-act]').forEach(b => b.onclick = () => actions[b.dataset.act](b.dataset.id, b)); }
@@ -337,6 +354,8 @@ function bindForms() {
   }, 'অ্যাকাউন্ট তৈরি হয়েছে');
   onForm('fd', f => { month = f.month; return deposit(`${f.memberId}_${f.month}`, { memberId: f.memberId, type: 'monthly', month: f.month, date: f.date, fine: +f.fine || 0, amount: +f.amount, method: f.method }); });
   onForm('fbulk', async f => {
+    if (!isOwner()) throw new Error('শুধু প্রধান অ্যাডমিন এটি করতে পারবেন');
+    if ((f.confirm || '').trim() !== 'পূরণ করুন') throw new Error('নিশ্চিতকরণের লেখা মেলেনি');
     if (f.from > f.to) throw new Error('শুরুর মাস শেষ মাসের পরে হতে পারে না');
     const jobs = [];
     for (const m of D.members.filter(x => x.active)) for (let k = f.from < jm(m) ? jm(m) : f.from; k <= f.to; ) {
@@ -345,6 +364,7 @@ function bindForms() {
       let [y, mo] = k.split('-').map(Number); mo++; if (mo > 12) { mo = 1; y++; } k = `${y}-${String(mo).padStart(2, '0')}`;
     }
     for (let i = 0; i < jobs.length; i += 400) { const b = writeBatch(db); jobs.slice(i, i + 400).forEach(([id, d]) => b.set(doc(db, 'deposits', id), d)); await b.commit(); }
+    showBulk = false;
   }, 'সবার পুরোনো জমা পূরণ হয়েছে');
   onForm('fo', f => deposit(null, { memberId: f.memberId, type: 'onetime', date: f.date, amount: +f.amount, fine: 0, method: f.method }));
   onForm('fy', f => setDoc(doc(db, 'meta', 'settings'), { rates: { [f.y]: +f.v } }, { merge: true }));
