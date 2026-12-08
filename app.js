@@ -128,9 +128,11 @@ function monthlyDue(m) {
   return due;
 }
 const del = (col, id) => isAdmin ? `<button class="light" data-act="del" data-id="${col}/${esc(id)}">মুছুন</button>` : '';
-const depRows = list => list.map(d => [d.date, esc(mname(d.memberId)), d.type === 'monthly' ? d.month : 'এককালীন', tk(d.amount), tk(d.fine),
+const depRows = list => list.map(d => [d.date, esc(mname(d.memberId)), d.type === 'monthly' ? d.month : 'এককালীন', tk(d.amount), tk(d.fine), esc(d.method || '—'),
   `<button class="light" data-act="receipt" data-id="${esc(d.id)}">রসিদ</button> ${isAdmin ? `<button class="light" data-act="edit" data-id="${esc(d.id)}">অঙ্ক বদলান</button>` : ''} ${del('deposits', d.id)}`]);
-const depHead = ['তারিখ', 'সদস্য', 'মাস/ধরন', 'টাকা', 'জরিমানা', ''];
+const METHODS = ['নগদ (ক্যাশ)', 'বিকাশ (MFS)', 'রকেট (MFS)', 'নগদ (MFS)', 'ব্যাংক'];
+const methodSel = () => sel('method', 'পেমেন্ট পদ্ধতি', METHODS.map(x => [x, x]));
+const depHead = ['তারিখ', 'সদস্য', 'মাস/ধরন', 'টাকা', 'জরিমানা', 'পদ্ধতি', ''];
 
 function onForm(id, fn, msg = 'সংরক্ষণ হয়েছে') {
   const f = $(id); if (!f) return;
@@ -227,14 +229,14 @@ const PAGES = {
       const d = D.deposits.find(x => x.memberId === m.id && x.type === 'monthly' && x.month === month);
       return [esc(m.name), tk(rate(m, month)), tk(d?.amount), d ? '<span class="ok">পরিশোধিত</span>' : '<span class="due">বকেয়া</span>'];
     });
-    return (isAdmin ? card('নতুন মাসিক জমা', form('fd', sel('memberId', 'সদস্য', memberOpts()) + inp('month', 'মাস', 'month', `required value="${month}"`) + inp('amount', 'চাঁদার অঙ্ক (বদলানো যাবে)', 'number', 'required min="1"') + inp('date', 'জমার তারিখ', 'date', `required value="${today()}"`) + inp('fine', 'জরিমানা আদায় (১০ তারিখের পরে ৫০)', 'number', 'value="0"'), 'জমা নিন')) + card('সাল অনুযায়ী চাঁদা', form('fy', inp('y', 'সাল', 'number', 'required min="2000" max="2100"') + inp('v', 'ওই সালের মাসিক চাঁদা', 'number', 'required min="1"'), 'ঠিক করুন') + table(['সাল', 'চাঁদা (সব সদস্য)', ''], Object.entries(D.set.rates || {}).filter(([, v]) => v != null).map(([y, v]) => [y, tk(v), `<button class="light" data-act="unrate" data-id="${esc(y)}">বাতিল</button>`]))) : '') +
+    return (isAdmin ? card('নতুন মাসিক জমা', form('fd', sel('memberId', 'সদস্য', memberOpts()) + inp('month', 'মাস', 'month', `required value="${month}"`) + inp('amount', 'চাঁদার অঙ্ক (বদলানো যাবে)', 'number', 'required min="1"') + inp('date', 'জমার তারিখ', 'date', `required value="${today()}"`) + inp('fine', 'জরিমানা আদায় (১০ তারিখের পরে ৫০)', 'number', 'value="0"') + methodSel(), 'জমা নিন')) + card('সাল অনুযায়ী চাঁদা', form('fy', inp('y', 'সাল', 'number', 'required min="2000" max="2100"') + inp('v', 'ওই সালের মাসিক চাঁদা', 'number', 'required min="1"'), 'ঠিক করুন') + table(['সাল', 'চাঁদা (সব সদস্য)', ''], Object.entries(D.set.rates || {}).filter(([, v]) => v != null).map(([y, v]) => [y, tk(v), `<button class="light" data-act="unrate" data-id="${esc(y)}">বাতিল</button>`]))) : '') +
       card('মাসভিত্তিক অবস্থা', `<label>মাস<input type="month" id="mp" value="${month}"></label>` + table(['সদস্য', 'নির্ধারিত', 'জমা', 'অবস্থা'], rows)) +
       card('জমার তালিকা', table(depHead, depRows(D.deposits.filter(d => d.type === 'monthly' && d.month === month))));
   }],
   onetime: ['এককালীন জমা', () => {
     const target = D.set.onetime || 0, list = D.deposits.filter(d => d.type === 'onetime');
     return stats([['নির্ধারিত (প্রতি সদস্য)', tk(target)], ['মোট আদায়', tk(sum(list))]]) +
-      (isAdmin ? card('নতুন এককালীন জমা', form('fo', sel('memberId', 'সদস্য', memberOpts()) + inp('amount', 'টাকা', 'number', 'required min="1"') + inp('date', 'তারিখ', 'date', `required value="${today()}"`), 'জমা নিন')) +
+      (isAdmin ? card('নতুন এককালীন জমা', form('fo', sel('memberId', 'সদস্য', memberOpts()) + inp('amount', 'টাকা', 'number', 'required min="1"') + inp('date', 'তারিখ', 'date', `required value="${today()}"`) + methodSel(), 'জমা নিন')) +
         card('সদস্যভিত্তিক', table(['সদস্য', 'জমা', 'বাকি'], D.members.map(m => { const p = sum(list.filter(d => d.memberId === m.id)); return [esc(m.name), tk(p), tk(Math.max(0, target - p))]; }))) : '') +
       card('রেকর্ড', table(depHead, depRows(list)));
   }],
@@ -278,7 +280,7 @@ const ADMIN_ONLY = ['members', 'invest', 'ledger', 'bank', 'report'];
 
 function receipt(id) {
   const d = D.deposits.find(x => x.id === id);
-  $('main').innerHTML = card(`<img src="logo-mark.png" alt="" style="width:44px;height:44px;border-radius:50%;vertical-align:middle;margin-right:8px">${NAME} — মানি রসিদ`, table(['বিষয়', 'বিবরণ'], [['রসিদ নং', esc(d.receipt)], ['তারিখ', d.date], ['সদস্য', esc(mname(d.memberId))], ['ধরন/মাস', d.type === 'monthly' ? d.month : 'এককালীন'], ['জমা', tk(d.amount)], ['জরিমানা', tk(d.fine)], ['মোট', tk(d.amount + (d.fine || 0))]])) + '<button data-act="print">প্রিন্ট</button> <button class="light" data-act="back">ফিরে যান</button>';
+  $('main').innerHTML = card(`<img src="logo-mark.png" alt="" style="width:44px;height:44px;border-radius:50%;vertical-align:middle;margin-right:8px">${NAME} — মানি রসিদ`, table(['বিষয়', 'বিবরণ'], [['রসিদ নং', esc(d.receipt)], ['তারিখ', d.date], ['সদস্য', esc(mname(d.memberId))], ['ধরন/মাস', d.type === 'monthly' ? d.month : 'এককালীন'], ['জমা', tk(d.amount)], ['জরিমানা', tk(d.fine)], ['পেমেন্ট পদ্ধতি', esc(d.method || '—')], ['মোট', tk(d.amount + (d.fine || 0))]])) + '<button data-act="print">প্রিন্ট</button> <button class="light" data-act="back">ফিরে যান</button>';
   bindActions();
 }
 actions = {
@@ -329,8 +331,8 @@ function bindForms() {
       catch (e) { await u.delete(); throw e; }
     } finally { await deleteApp(second); }
   }, 'অ্যাকাউন্ট তৈরি হয়েছে');
-  onForm('fd', f => { month = f.month; return deposit(`${f.memberId}_${f.month}`, { memberId: f.memberId, type: 'monthly', month: f.month, date: f.date, fine: +f.fine || 0, amount: +f.amount }); });
-  onForm('fo', f => deposit(null, { memberId: f.memberId, type: 'onetime', date: f.date, amount: +f.amount, fine: 0 }));
+  onForm('fd', f => { month = f.month; return deposit(`${f.memberId}_${f.month}`, { memberId: f.memberId, type: 'monthly', month: f.month, date: f.date, fine: +f.fine || 0, amount: +f.amount, method: f.method }); });
+  onForm('fo', f => deposit(null, { memberId: f.memberId, type: 'onetime', date: f.date, amount: +f.amount, fine: 0, method: f.method }));
   onForm('fy', f => setDoc(doc(db, 'meta', 'settings'), { rates: { [f.y]: +f.v } }, { merge: true }));
   onForm('fpr', async f => {
     const data = isAdmin ? { name: f.name, role: f.role, phone: f.phone, address: f.address } : {};
